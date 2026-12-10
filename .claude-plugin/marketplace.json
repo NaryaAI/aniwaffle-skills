@@ -1,0 +1,22 @@
+{
+  "name": "aniwaffle-skills",
+  "owner": {
+    "name": "Aniwaffle",
+    "email": "hello@narya.ai"
+  },
+  "metadata": {
+    "description": "Official Aniwaffle Text to Speech skills for coding agents",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "aniwaffle",
+      "description": "Aniwaffle Text to Speech skill covering expressive script writing (emotion, delivery, human sounds, stereo positioning), CLI usage, and API integration.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/aniwaffle"
+      ]
+    }
+  ]
+}
