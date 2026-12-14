@@ -11,11 +11,12 @@
   "plugins": [
     {
       "name": "aniwaffle",
-      "description": "Aniwaffle Text to Speech skill covering expressive script writing (emotion, delivery, human sounds, stereo positioning), CLI usage, and API integration.",
+      "description": "Aniwaffle Text to Speech and local game Voice Studio for dialogue, auditioning, and reviewed replacements.",
       "source": "./",
       "strict": false,
       "skills": [
-        "./skills/aniwaffle"
+        "./skills/aniwaffle",
+        "./skills/aniwaffle-voice-studio"
       ]
     }
   ]

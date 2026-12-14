@@ -12,6 +12,12 @@ Unified Aniwaffle Text to Speech skill covering:
 - **CLI usage**: installing `@aniwaffle/cli`, signing in, listing voices, and generating audio files from scripts.
 - **API integration**: HTTP `POST /v1/tts`, WebSocket `/v1/tts/stream`, long-form jobs, Waffle Stereo PCM, and OpenAI-compatible speech.
 
+### `aniwaffle-voice-studio` ([`skills/aniwaffle-voice-studio`](skills/aniwaffle-voice-studio))
+
+Ask your coding agent to “open Voice Studio for this game.” It maps the active dialogue and audio, handles custom game packs and uses the local CLI to review takes. The creator can import external recordings, compare them with the original and keep listening as the agent edits the manifest. No separate agent or API key is needed for offline review.
+
+Requires a build of `@aniwaffle/cli` that lists `aniwaffle studio --help`. Check for that command before installing or upgrading. Start a local-only session with `aniwaffle studio start --offline --json`. The CLI ships a snapshot of this skill for offline installation via `aniwaffle skills install -f skill=voice-studio`. Use either that copy or the skill from this repository.
+
 ## Installation
 
 ### Codex, Claude Code, Cursor, etc. (`npx skills`)
@@ -37,7 +43,7 @@ Inside Claude Code:
 
 ### Manual installation
 
-Copy `skills/aniwaffle` into your agent's skills directory:
+Copy the desired skill directory from `skills/` into your agent's skills directory, keeping its name. For example
 
 - **Codex:** `~/.agents/skills/aniwaffle/`
 - **Claude Code:** `~/.claude/skills/aniwaffle/`
