@@ -10,7 +10,16 @@ export interface Visual {
   kind: 'frame' | 'background' | 'animation'
 }
 
+export interface CastMember {
+  role: string
+  voiceId?: string
+  label?: string
+  portrait?: string
+}
+
 export interface Line {
+  originalText?: string
+  auditions: Take[]
   id: string
   path: string | null
   kind: 'voice' | 'music' | 'sfx' | 'unknown'
@@ -37,6 +46,7 @@ export interface Project {
   project: string
   source: 'manifest' | 'scan'
   mode: 'files' | 'packed'
+  cast: CastMember[]
   lines: Line[]
   choices: Choice[]
   audioRevision: string

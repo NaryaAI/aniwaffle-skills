@@ -27,10 +27,13 @@ renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate the project, recordings and scene files
 list        Read lines and revision. Filter with id, query, offset, limit
+cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
+batch       Preview eligible lines for one role without generating or spending
+keep        Reuse a matching audition as a take with revision, id and path
 edit        Apply revision + changes[] to mapped script lines
 import      Copy one recording using revision, id, file and optional text or label
 choose      Select a take by revision, id and take path. Use JSON null to clear
-generate    Synthesize a take with revision, id, voiceId or draftId, confirm=true
+generate    Use revision, id, confirm=true. Inherits casting. Optional voiceId, draftId or audition=true
 apply       Preview loose-file replacements. Confirm using -f confirm=HASH
 undo        Preview restoration of the last batch. Confirm using -f confirm=HASH
 

@@ -806,3 +806,165 @@ describe('isolated preview and local agent requests', () => {
     expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
   })
 })
+
+describe('casting and audition workflow', () => {
+  const line = { id: 'intro', path: null, text: 'Welcome', role: ' Mio ' }
+  const api = () => ({
+    apiOrigin: 'https://example.org',
+    designSupported: true,
+    run: vi.fn(async (_command: string, _data: unknown, output?: string) => {
+      await writeFile(output!, wav(), { flag: 'wx' })
+      return { durationMs: 100 }
+    }),
+  })
+  const command = (name: string, input: object) => call([name, '--input', JSON.stringify(input)])
+  it('inherits by named voice role only and keeps project overrides, artwork and approved audio across recasts', async () => {
+    await writeFile(join(dir, 'mio.png'), 'mio')
+    await store.init({
+      version: 1,
+      cast: [{ role: 'Mio', portrait: 'mio.png' }],
+      lines: [
+        ...fixture.lines,
+        line,
+        { ...line, id: 'solo', voiceId: 'unique' },
+        { ...line, id: 'ambience', kind: 'music', path: 'hi.wav' },
+        { ...line, id: 'aside', role: '' },
+      ],
+    })
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const before = await store.load()
+    const request = { revision: before.revision, role: 'Mio', voiceId: 'a', label: 'Warm' }
+    expect(await command('cast', request)).toMatchObject({
+      code: 0,
+      data: { cast: [{ role: 'Mio', voiceId: 'a', label: 'Warm', portrait: 'mio.png' }] },
+    })
+    expect((await command('cast', request)).code).toBe(5)
+    const state = await cli('list')
+    expect(state.lines.map((l: { effectiveVoiceId: string }) => l.effectiveVoiceId)).toEqual([
+      'a',
+      '',
+      'a',
+      'unique',
+      '',
+      '',
+    ])
+    expect(state.choices).toEqual(before.choices)
+    expect(state.lines[0].takes).toEqual(before.lines[0].takes)
+    expect((await command('cast', { ...request, role: 'Missing', revision: state.revision })).code).toBe(2)
+    const { revision } = await store.edit(state.revision, [{ id: 'solo', voiceId: '' }])
+    expect((await cli('list', '-f', 'id=solo')).lines[0].effectiveVoiceId).toBe('a')
+    expect((await command('cast', { role: 'Mio', voiceId: null, revision })).code).toBe(0)
+    const after = await cli('list')
+    expect(after.cast).toEqual([{ role: 'Mio', portrait: 'mio.png' }])
+    expect(after.choices).toEqual(before.choices)
+    expect(after.lines[2].effectiveVoiceId).toBe('')
+  })
+  it('auditions with consent, reuses exactly one file and needs a separate choice', async () => {
+    await store.init({ version: 1, cast: [{ role: 'Mio', voiceId: 'a' }], lines: [line] })
+    const backend = api(),
+      state = await store.load()
+    const input = { id: line.id, audition: true }
+    await expect(generate(backend, store, state, input)).rejects.toThrow('credits')
+    await expect(generate(backend, store, state, { ...input, voiceId: 'local:rain', confirm: true })).rejects.toThrow(
+      'Local sample',
+    )
+    expect(backend.run).not.toHaveBeenCalled()
+    const { take, revision } = await generate(backend, store, state, { ...input, confirm: true })
+    expect(backend.run.mock.calls[0][1]).toMatchObject({ voiceId: 'a', text: line.text })
+    expect((await store.load()).lines[0]).toMatchObject({ auditions: [take], takes: [] })
+    expect((await command('choose', { revision, id: line.id, take: take.path })).code).toBe(2)
+    const keep = { revision, id: line.id, path: take.path }
+    expect((await command('keep', { ...keep, revision: state.revision })).code).toBe(5)
+    expect((await command('keep', keep)).code).toBe(0)
+    const ready = await store.load()
+    expect(ready.lines[0].takes).toEqual([take])
+    expect(ready.choices).toEqual([])
+    expect((await command('keep', { ...keep, revision: ready.revision })).code).toBe(2)
+    await store.select(ready, line.id, take.path)
+    expect((await store.load()).choices[0]).toMatchObject({ take: take.path, originalSha256: null })
+    expect(await store.bytes(take.path)).toEqual(wav())
+    expect(backend.run).toHaveBeenCalledTimes(1)
+  })
+  it('preserves audition scripts on edits and rejects old samples, duplicate roles and unsafe portraits', async () => {
+    for (const cast of [
+      [{ role: 'Mio' }, { role: ' Mio ' }],
+      [{ role: 'Mio', portrait: '../other.png' }],
+      [{ role: 'Mio', portrait: 'hi.wav' }],
+    ]) {
+      await expect(store.init({ version: 1, cast, lines: [line] })).rejects.toThrow()
+    }
+    const { revision } = await store.init({
+      version: 1,
+      lines: [{ ...line, auditions: [{ path: 'take.wav', voiceId: 'a' }] }],
+    })
+    const updated = await store.edit(revision, [{ id: line.id, text: 'Rewritten' }])
+    expect((await store.load()).lines[0]).toMatchObject({ originalText: 'Welcome', auditions: [{ text: 'Welcome' }] })
+    expect((await command('keep', { revision: updated.revision, id: line.id, path: 'take.wav' })).code).toBe(2)
+  })
+  it('binds a Voice Design preview only to its original role when the workspace voice is ready', async () => {
+    await store.init({ version: 1, lines: [line, { ...line, role: 'Yui', id: 'end' }] })
+    const backend = api()
+    const { take, revision } = await generate(backend, store, await store.load(), {
+      id: line.id,
+      draftId: 'vd_demo',
+      audition: true,
+      confirm: true,
+    })
+    const request = {
+      revision,
+      role: 'Mio',
+      voiceId: 'saved',
+      label: 'Studio',
+      preview: { id: line.id, path: take.path },
+    }
+    await expect(store.castVoice({ ...request, role: 'Yui' })).rejects.toThrow('Unknown design')
+    expect((await command('cast', request)).code).toBe(0)
+    const state = await store.load()
+    expect(state.lines[0].auditions).toEqual([{ ...take, voiceId: 'saved', label: 'Studio' }])
+    expect(state.choices).toEqual([])
+    expect((await cli('batch', '-f', 'role=Mio')).lines).toEqual([])
+    expect(backend.run).toHaveBeenCalledTimes(1)
+  })
+  it('previews only untouched lines, checks each paid step and never enqueues another role', async () => {
+    await store.init({
+      version: 1,
+      cast: [{ role: 'Mio', voiceId: 'a' }],
+      lines: [
+        ...fixture.lines,
+        line,
+        { ...line, id: 'next' },
+        { ...line, id: 'dub', takes: [{ path: 'hi.wav' }] },
+        { ...line, id: 'sample', auditions: [{ voiceId: 'a', path: 'bye.wav' }] },
+        { ...line, id: 'override', voiceId: 'a' },
+        { ...line, id: 'edit' },
+        { ...line, id: 'other', role: 'Nana' },
+      ],
+    })
+    await store.edit((await store.load()).revision, [{ id: 'edit', text: 'New' }])
+    const plan = await cli('batch', '-f', 'role=Mio')
+    expect(plan.lines.map((l: { id: string }) => l.id)).toEqual(['intro', 'next'])
+    const backend = api(),
+      state = await store.load()
+    const input = { ...plan.lines[0], batchRole: 'Mio', voiceId: plan.voiceId, confirm: true }
+    for (const patch of [
+      { voiceId: 'b' },
+      { id: 'sample' },
+      { id: 'other' },
+      { text: 'changed' },
+      { id: 'override' },
+      { id: 'edit' },
+      { audition: true },
+      { draftId: 'draft' },
+    ]) {
+      await expect(generate(backend, store, state, { ...input, ...patch })).rejects.toThrow('Batch changed')
+    }
+    const { revision } = await generate(backend, store, state, input)
+    const updated = await store.load()
+    expect(updated.revision).toBe(revision)
+    await expect(generate(backend, store, updated, input)).rejects.toThrow('Batch changed')
+    expect((await cli('batch', '-f', 'role=Mio')).lines).toEqual([plan.lines[1]])
+    await store.castVoice({ revision, role: 'Mio', voiceId: 'local:original' })
+    expect((await cli('batch', '-f', 'role=Mio')).lines).toEqual([])
+    expect(backend.run).toHaveBeenCalledTimes(1)
+  })
+})

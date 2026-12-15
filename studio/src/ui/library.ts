@@ -1,3 +1,4 @@
+import { roleOf } from '../casting'
 import type { Line } from '../types'
 
 export type Grouping = 'role' | 'scene' | 'script'
@@ -14,7 +15,7 @@ export interface CueGroup {
 export function groupCues(lines: Line[], by: Grouping) {
   const buckets = new Map<string, CueGroup>()
   for (const line of lines) {
-    const name = by === 'script' ? '' : line[by].trim()
+    const name = by === 'script' ? '' : by === 'role' ? roleOf(line) : line.scene.trim()
     const fallback = by === 'scene' ? 'noScene' : line.kind === 'voice' ? 'noRole' : line.kind
     const key = by === 'script' ? by : JSON.stringify([by, name || null, name ? '' : fallback])
     let group = buckets.get(key)

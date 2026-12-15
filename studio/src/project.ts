@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { StudioError } from './error'
-import type { Choice, Line, Project, Take, Visual } from './types'
+import { roleOf } from './casting'
+import type { CastMember, Choice, Line, Project, Take, Visual } from './types'
 
 export const manifest = '.aniwaffle/manifest.json'
 export const history = '.aniwaffle/last-apply.json'
@@ -98,6 +99,19 @@ export function parseTake(raw: unknown, defaultText: string): Take {
   }
 }
 
+function parseMember(raw: unknown): CastMember {
+  const m = record(raw)
+  const role = str(m.role, 'role', 256).trim()
+  const voiceId = str(m.voiceId, 'voiceId', 256, true) || undefined
+  const label = str(m.label, 'label', 256, true) || undefined
+  const portrait = str(m.portrait, 'portrait', 1024, true) || undefined
+  if (portrait) {
+    parts(portrait)
+    check(visualType(portrait)?.startsWith('image/'), 'Expected a portrait image.')
+  }
+  return { role, voiceId, label, portrait }
+}
+
 export function parseLine(raw: unknown): Line {
   const r = record(raw)
   const text = str(r.text, 'text', 5000, true)
@@ -105,6 +119,8 @@ export function parseLine(raw: unknown): Line {
   check(kind === 'voice' || kind === 'music' || kind === 'sfx' || kind === 'unknown', 'Invalid kind')
   const path = r.path === null ? null : audioPath(r.path)
   check(path || (text.trim() && kind === 'voice'), 'Unvoiced lines need dialogue text.')
+  const auditions = list(r.auditions ?? [], 'auditions', 200).map((t) => parseTake(t, text))
+  check(new Set([path, ...auditions.map((t) => t.path)]).size === auditions.length + 1, 'Duplicate audition.')
   const takes = list(r.takes ?? [], 'takes', 200).map((t) => parseTake(t, text))
   check(new Set([path, ...takes.map((t) => t.path)]).size === takes.length + 1, 'Duplicate take for ' + path)
   return {
@@ -112,6 +128,8 @@ export function parseLine(raw: unknown): Line {
     path,
     text,
     kind,
+    auditions,
+    originalText: r.originalText === undefined ? undefined : str(r.originalText, 'originalText', 5000, true),
     role: str(r.role, 'role', 256, true),
     visual: visual(r.visual),
     scene: str(r.scene, 'scene', 512, true),
@@ -282,6 +300,47 @@ export class StudioProject {
       return result
     })
   }
+  async castVoice(input: Record<string, unknown>) {
+    const role = str(input.role, 'role', 256).trim()
+    const voiceId = input.voiceId === null ? undefined : str(input.voiceId, 'voiceId', 256)
+    const label = voiceId ? str(input.label, 'label', 256, true) || voiceId : undefined
+    return this.mutate(async () => {
+      const data = await this.read(manifest)
+      check(data, 'Create a manifest with roles first.')
+      const current = await this.load(data)
+      assertRevision(current, input.revision)
+      check(
+        current.lines.some((l) => roleOf(l) === role),
+        'Unknown voice role.',
+      )
+      const members = list(data.cast ?? [], 'cast').map(record)
+      const index = members.findIndex((m) => parseMember(m).role === role)
+      const member = { ...members[index], role, voiceId, label }
+      if (index === -1) members.push(member)
+      else members[index] = member
+      data.cast = members
+      // Once a design has a workspace ID, link its audition to that ID without
+      // changing the draft recording or making it a selected performance.
+      if (input.preview !== undefined) {
+        const preview = record(input.preview)
+        const line = current.lines.find((l) => l.id === preview.id && roleOf(l) === role)
+        const sample = line?.auditions.find((t) => t.path === preview.path && !t.voiceId)
+        check(line && sample && voiceId, 'Unknown design preview.')
+        const row = list(data.lines, 'lines')
+          .map(record)
+          .find((r) => r.id === line.id)!
+        const auditions = list(row.auditions ?? [], 'auditions').map(record)
+        const existing = auditions.find((a) => a.path === sample.path)
+        if (existing) Object.assign(existing, { voiceId, label })
+        else auditions.push({ ...sample, voiceId, label })
+        row.auditions = auditions
+      }
+      const next = await this.load(data)
+      assertRevision(await this.load(), current.revision)
+      await this.write(manifest, data)
+      return { revision: next.revision, cast: next.cast }
+    })
+  }
   async edit(expected: unknown, changes: unknown, allowScan = false) {
     return this.mutate(async () => {
       const current = await this.read(manifest)
@@ -308,8 +367,11 @@ export class StudioProject {
           'Unexpected line field.',
         )
         // Freeze a pre-existing take's transcript before changing the cue text.
-        if (fields.text !== undefined && row.takes)
-          row.takes = list(row.takes, 'takes').map((t) => ({ text: row.text ?? '', ...record(t) }))
+        if (fields.text !== undefined && fields.text !== row.text) {
+          row.originalText ??= row.text ?? ''
+          for (const key of ['takes', 'auditions'])
+            if (row[key]) row[key] = list(row[key], key).map((t) => ({ text: row.text ?? '', ...record(t) }))
+        }
         Object.assign(row, fields)
         if (take !== undefined) row.takes = [...list(row.takes ?? [], 'takes'), take]
       }
@@ -339,6 +401,8 @@ export class StudioProject {
     const mode = data?.mode ?? 'files'
     check(mode === 'files' || mode === 'packed', 'Expected mode files or packed.')
     const lines = list(data ? data.lines : (await this.inventory()).lines, 'lines').map(parseLine)
+    const cast = list(data?.cast ?? [], 'cast').map(parseMember)
+    check(new Set(cast.map((m) => m.role)).size === cast.length, 'Duplicate cast role.')
     const keys = new Map(lines.map((l) => [l.id, l]))
     check(keys.size === lines.length, 'Every line needs a unique id.')
     const generated = await this.read(recordings)
@@ -347,7 +411,8 @@ export class StudioProject {
       const line = keys.get(str(r.id, 'id', 1024))
       if (line && r.original === line.path) {
         const take = parseTake(r, line.text)
-        if (take.path !== line.path && !line.takes.some((t) => t.path === take.path)) line.takes.push(take)
+        const target = r.audition === true ? line.auditions : line.takes
+        if (take.path !== line.path && !target.some((t) => t.path === take.path)) target.push(take)
       }
     }
     const saved = await this.read(selection)
@@ -360,15 +425,23 @@ export class StudioProject {
       project,
       source,
       mode,
+      cast,
       lines,
       choices,
       audioRevision,
-      revision: revision({ project, source, mode, lines, choices, audioRevision }),
+      revision: revision({ project, source, mode, cast, lines, choices, audioRevision }),
     }
   }
   async validate(project: Project) {
-    const paths = new Set(project.lines.flatMap((l) => [...(l.path ? [l.path] : []), ...l.takes.map((t) => t.path)]))
+    const paths = new Set(
+      project.lines.flatMap((l) => [...(l.path ? [l.path] : []), ...[...l.takes, ...l.auditions].map((t) => t.path)]),
+    )
     const media = new Set(project.lines.flatMap((l) => (l.visual ? [l.visual.path] : [])))
+    for (const m of project.cast)
+      if (m.portrait) {
+        const { size } = await stat(await this.file(m.portrait))
+        check(size > 0 && size <= 32 * 1024 * 1024, 'Invalid portrait size: ' + m.portrait)
+      }
     for (const path of media) {
       const { size } = await stat(await this.file(path))
       check(size > 0 && size <= 32 * 1024 * 1024, 'Invalid scene size: ' + path)
@@ -385,6 +458,8 @@ export class StudioProject {
       files: paths.size,
       visuals: media.size,
       illustrated: project.lines.filter((l) => l.visual).length,
+      castRoles: project.cast.filter((m) => m.voiceId).length,
+      auditions: project.lines.reduce((total, line) => total + line.auditions.length, 0),
       coverage: {
         roles: new Set(project.lines.map((l) => l.role.trim()).filter(Boolean)).size,
         unassignedVoices: project.lines.filter((l) => l.kind === 'voice' && !l.role.trim()).length,
@@ -434,12 +509,26 @@ export class StudioProject {
       await this.write(selection, { version: 1, project: state.project, mode: state.mode, lines: choices })
     })
   }
-  async saveTake(line: Line, take: Take, expected?: string) {
-    await this.mutate(async () => {
+  async keepAudition(state: Project, input: Record<string, unknown>) {
+    assertRevision(state, input.revision)
+    const line = state.lines.find((l) => l.id === input.id)
+    const take = line?.auditions.find((t) => t.path === input.path)
+    check(line && take && take.text === line.text, 'Unknown or outdated audition.')
+    check(!line.takes.some((t) => t.path === take.path), 'Already a take.')
+    await this.bytes(take.path)
+    const revision = await this.saveTake(line, take, state.revision)
+    return { revision, take }
+  }
+  async saveTake(line: Line, take: Take, expected?: string, audition = false) {
+    return this.mutate(async () => {
       if (expected !== undefined) assertRevision(await this.load(), expected)
       const previous = await this.read(recordings)
       const takes = list(previous?.takes ?? [], 'generated takes', 9999)
-      await this.write(recordings, { version: 1, takes: [...takes, { id: line.id, original: line.path, ...take }] })
+      await this.write(recordings, {
+        version: 1,
+        takes: [...takes, { id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) }],
+      })
+      return (await this.load()).revision
     })
   }
 }

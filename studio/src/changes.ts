@@ -29,7 +29,7 @@ function referenceGuard(project: Project) {
       const key = mediaKey(line.path)
       originals.set(key, (originals.get(key) ?? 0) + 1)
     }
-    for (const take of line.takes) linked.add(mediaKey(take.path))
+    for (const take of [...line.takes, ...line.auditions]) linked.add(mediaKey(take.path))
     if (line.visual) linked.add(mediaKey(line.visual.path))
   }
   return (path: string, take?: string) => {

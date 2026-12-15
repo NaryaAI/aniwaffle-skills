@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useId, type ReactNode } from 'react'
 import type { Translate } from './language'
 import { request } from './api'
 
 interface Props {
+  children?: ReactNode
+  onStart?: () => void
+  title?: string
+  autoplay?: boolean
   track: 'a' | 'b'
   id: string
   path: string
@@ -31,8 +35,12 @@ async function waveform(blob: Blob) {
     .join('')
 }
 
-export function Track({ track, id, path, t, onReady, onInteract }: Props) {
+export function Track({ track, id, path, t, onReady, onInteract, children, onStart, title, autoplay }: Props) {
   const ref = useRef<HTMLAudioElement>(null)
+  const clip = useId()
+  const ready = useRef(onReady)
+  ready.current = onReady
+  const playOnce = useRef(autoplay)
   const audioHash = useRef('')
   const [src, setSrc] = useState('')
   const [wave, setWave] = useState('')
@@ -46,7 +54,7 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
     if (track === 'b') params.set('take', path)
     let url = ''
     const audio = ref.current!
-    onReady?.('')
+    ready.current?.('')
     request('audio?' + params, undefined, controller.signal)
       .then((r) => {
         audioHash.current = r.headers.get('X-Audio-SHA256') ?? ''
@@ -71,10 +79,10 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
       audio.pause()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id, path, track, onReady])
+  }, [id, path, track])
   const error = () => {
     setFailed(true)
-    onReady?.('')
+    ready.current?.('')
   }
   return (
     <div className="transport">
@@ -82,9 +90,16 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
         ref={ref}
         src={src || undefined}
         preload="auto"
-        onCanPlay={() => onReady?.(audioHash.current)}
+        onCanPlay={(e) => {
+          ready.current?.(audioHash.current)
+          if (playOnce.current) {
+            playOnce.current = false
+            void e.currentTarget.play().catch(() => {})
+          }
+        }}
         onError={error}
         onPlay={(e) => {
+          onStart?.()
           for (const audio of document.querySelectorAll('audio')) if (audio !== e.currentTarget) audio.pause()
           const video = e.currentTarget.closest('article')?.querySelector('video')
           if (video?.readyState) {
@@ -101,7 +116,7 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
         className="play"
         data-play={track}
         disabled={!src || failed}
-        aria-label={t(playing ? 'pause' : 'listen') + ' ' + track.toUpperCase()}
+        aria-label={t(playing ? 'pause' : 'listen') + ' ' + (title || track.toUpperCase())}
         onClick={() => {
           onInteract?.()
           if (playing) ref.current?.pause()
@@ -112,13 +127,14 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
           <path fill="currentColor" d={playing ? 'M4 3h4v12H4zm6 0h4v12h-4z' : 'M5 2l11 7-11 7z'} />
         </svg>
       </button>
+      {children}
       {failed ? (
         <span role="alert">{t('badAudio')}</span>
       ) : (
         <div className="wave">
           <svg viewBox="0 0 512 40" preserveAspectRatio="none">
             <defs>
-              <clipPath id={'clip-' + track}>
+              <clipPath id={clip}>
                 <rect width={duration ? (512 * position) / duration : 0} height="40" />
               </clipPath>
             </defs>
@@ -134,7 +150,7 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
               stroke="currentColor"
               strokeWidth="2.45"
               strokeLinecap="round"
-              clipPath={'url(#clip-' + track + ')'}
+              clipPath={'url(#' + clip + ')'}
             />
             {duration > 0 && position > 0 && (
               <path d={'M' + (512 * position) / duration + ' 0v40'} stroke="var(--ink)" strokeWidth="1.4" />
@@ -146,7 +162,7 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
             max={duration || 1}
             step=".01"
             value={position}
-            aria-label={track.toUpperCase() + ' · ' + time(position)}
+            aria-label={(title || track.toUpperCase()) + ' · ' + time(position)}
             onChange={(e) => {
               if (ref.current && duration) ref.current.currentTime = Number(e.target.value)
             }}

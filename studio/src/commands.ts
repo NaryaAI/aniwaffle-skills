@@ -1,3 +1,4 @@
+import { batchLines, voiceFor } from './casting'
 import { loadGame, waitForAgent, reply } from './handoff'
 import { fork } from 'node:child_process'
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -25,12 +26,15 @@ const inputs: Record<string, string[]> = {
   stop: [],
   scan: [],
   check: [],
-  init: ['version', 'mode', 'project', 'lines'],
+  init: ['version', 'mode', 'project', 'cast', 'lines'],
+  cast: ['revision', 'role', 'voiceId', 'label', 'preview'],
+  keep: ['revision', 'id', 'path'],
+  batch: ['role'],
   edit: ['revision', 'changes'],
   list: ['id', 'query', 'offset', 'limit'],
   choose: ['id', 'take', 'revision'],
   import: ['revision', 'id', 'file', 'label', 'text'],
-  generate: ['id', 'text', 'voiceId', 'draftId', 'confirm', 'revision'],
+  generate: ['id', 'label', 'audition', 'batchRole', 'text', 'voiceId', 'draftId', 'confirm', 'revision'],
   apply: ['confirm'],
   undo: ['confirm'],
 }
@@ -175,12 +179,23 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
   if (command === 'wait') return waitForAgent(store, body.timeout)
   if (command === 'reply') return reply(store, body)
   if (command === 'init') return store.init(body)
+  if (command === 'cast') return store.castVoice(body)
   if (command === 'edit') return store.edit(body.revision, body.changes)
   if (command === 'discover') return discover(store)
   if (command === 'map') return mapScript(store, body)
   if (command === 'renpy') return renpy(store)
   if (command === 'scan') return store.inventory()
   const state = await store.load()
+  if (command === 'keep') return store.keepAudition(state, body)
+  if (command === 'batch') {
+    const role = str(body.role, 'role', 256).trim()
+    check(
+      state.lines.some((l) => l.kind === 'voice' && l.role.trim() === role),
+      'Unknown voice role.',
+    )
+    const lines = batchLines(state, role).map(({ id, text }) => ({ id, text }))
+    return { role, revision: state.revision, voiceId: state.cast.find((m) => m.role === role)?.voiceId ?? null, lines }
+  }
   if (command === 'check') return store.validate(state)
   if (command === 'list') {
     const q = str(body.query, 'query', 256, true).toLowerCase()
@@ -204,7 +219,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     return {
       ...state,
       total: rows.length,
-      lines: rows.slice(offset, offset + limit),
+      lines: rows.slice(offset, offset + limit).map((l) => ({ ...l, effectiveVoiceId: voiceFor(state, l) })),
       nextOffset: rows.length > offset + limit ? offset + limit : null,
     }
   }

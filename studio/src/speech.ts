@@ -4,6 +4,7 @@ import { StudioError } from './error'
 import type { StudioApi } from './bridge'
 export type { StudioApi } from './bridge'
 import { check, list, record, str, type StudioProject } from './project'
+import { batchLines, voiceFor } from './casting'
 import type { Project, Voice } from './types'
 
 type Input = Record<string, unknown>
@@ -32,11 +33,25 @@ export async function design(api: StudioApi, action: string, input: Input) {
 export async function generate(api: StudioApi, store: StudioProject, project: Project, input: Input) {
   const line = project.lines.find((l) => l.id === input.id)
   check(line, 'Unknown line.')
+  check(input.audition === undefined || typeof input.audition === 'boolean', 'Expected a boolean for audition.')
   check(input.confirm === true, 'Generation can use credits. Confirm this request first.')
   const draftId = input.draftId === undefined ? undefined : str(input.draftId, 'draftId', 40)
   check(!draftId || api.designSupported, 'Voice Design is unavailable with this CLI.')
+  if (input.batchRole !== undefined) {
+    const role = str(input.batchRole, 'batchRole', 256)
+    check(
+      !draftId &&
+        !input.audition &&
+        batchLines(project, role).includes(line) &&
+        input.voiceId === voiceFor(project, line) &&
+        input.text === line.text,
+      'Batch changed. Review the remaining lines.',
+    )
+  }
   const text = str(input.text ?? line.text, 'text', draftId ? 80 : 5000)
-  const voiceId = draftId ? undefined : str(input.voiceId ?? line.voiceId, 'voiceId', 256)
+  const voiceId = draftId ? undefined : str(input.voiceId ?? voiceFor(project, line), 'voiceId', 256)
+  check(!voiceId?.startsWith('local:'), 'Local sample only. Choose an Aniwaffle voice for synthesis.')
+  const label = str(input.label, 'label', 256, true)
   const path = '.aniwaffle/takes/' + randomUUID() + '.wav'
   const output = await store.file(path, true)
   let info: Input
@@ -70,18 +85,18 @@ export async function generate(api: StudioApi, store: StudioProject, project: Pr
       message: 'No complete WAV at ' + path + '. Check usage before retrying.',
     })
   }
-  const take = { path, text, voiceId, label: voiceId || 'Voice Design · ' + draftId!.slice(-6) }
+  const take = { path, text, voiceId, label: label || voiceId || 'Voice Design · ' + draftId!.slice(-6) }
   // The platform request has already completed. Retry only local index contention.
   for (const wait of [0, 60, 180, 450]) {
     if (wait) await delay(wait)
     try {
-      await store.saveTake(line, take, project.revision)
+      const revision = await store.saveTake(line, take, project.revision, input.audition === true)
       return {
         id: line.id,
         take,
         durationMs: info.durationMs,
         requestId: info.requestId,
-        revision: (await store.load()).revision,
+        revision,
       }
     } catch (error) {
       if (error instanceof StudioError && error.code === 'studio_busy') continue

@@ -1,0 +1,30 @@
+# Cast characters and reuse auditions
+
+Run commands in the game root or add `--dir "$GAME"`. Resolve `STUDIO` as described in SKILL.md. Read `data` from each JSON result. Use the latest `revision` for every mutation.
+
+## Prepare the cast
+
+- Match the active script and locale. Give each confirmed speaker a consistent, distinct `role`. Studio trims outer whitespace and matches case exactly. Keep unknown speakers blank. Music, sound effects and unnamed lines remain available in Recording. Never infer a voice from an unrelated recording or silently group two different characters with the same display name.
+- Use a verified existing character image for `cast[].portrait` if available. Supply a game-relative image path up to 32 MB. Omit missing portraits for an initial. Set each line’s `visual` separately for scene context. Leave manual overrides and existing media in place during rescans.
+- A top-level `cast` array is optional. Each member can hold `role`, `voiceId`, `label` and `portrait`. Existing line-level `voiceId` values always win. A take’s voice is history, never an implicit assignment.
+- Put audition recordings in `lines[].auditions`. Each item has a unique audio `path`, `voiceId`, `label` and its exact spoken `text`. For example, `{"path":"samples/intro.wav","voiceId":"local:reader","label":"Reader","text":"Welcome!"}`. Reserve `local:` for local recordings that cannot synthesize new speech. Put finished recordings in `takes`. Only chosen takes appear in the game preview. No cloud connection is needed for local files.
+
+## Set or change a role
+
+1. Read `node "$STUDIO" list -f query=Mio --json`. Check the named role, current default, exceptions, audition text and `effectiveVoiceId`. Preserve approvals and recorded audio. When the creator wants to choose, open Casting and let them switch sample lines and audition candidates there.
+2. To use an approved workspace voice, run `node "$STUDIO" cast --input '{"revision":"REV","role":"Mio","voiceId":"VOICE_ID","label":"Warm"}' --json`. Use JSON null for `voiceId` to clear the default. Neither operation generates audio.
+3. For a single exception use `node "$STUDIO" edit --input '{"revision":"REV","changes":[{"id":"intro","voiceId":"OTHER_ID"}]}' --json`. Set that field to the empty string to follow the role again. A changed role or script never replaces a chosen take.
+
+## Listen before generating
+
+Reuse an existing take or audition when the speaker, voice and exact script match. If a new sample is needed, confirm the workspace, text and cost scope with the creator first. Run `node "$STUDIO" generate --input '{"revision":"REV","id":"intro","voiceId":"VOICE_ID","audition":true,"confirm":true}' --json`. This stores a candidate separately from recorded takes.
+
+For Voice Design, use the Casting dialog when the CLI and workspace support it. Preview a short line, save to the workspace only on request and wait for ready status before assignment. With the agent CLI, a draft audition uses `draftId` in place of `voiceId`. When assigning its ready voice, pass `"preview":{"id":"intro","path":"RETURNED_PATH"}` in the cast input to associate the draft sample.
+
+Use `node "$STUDIO" keep --input '{"revision":"REV","id":"intro","path":"RETURNED_PATH"}' --json` to reuse a matching audition as a take without another synthesis. It must match the saved text. The creator still chooses a take separately. Preserve the original transcript when revising dialogue.
+
+## Fill untouched lines
+
+1. Run `node "$STUDIO" batch --input '{"role":"Mio"}' --json` for a free preview. It returns the default voice, revision and ordered IDs with text. It excludes other roles, line overrides, saved script changes, originals, takes, choices and matching auditions. Local-only voices have no synthesis queue. The CLI sees saved edits only. Prefer the in-app review if the creator has unsaved text.
+2. Show the exact list, count, workspace and voice. Request approval for this scope before sending any text. A prepared batch or a cast choice grants no permission to spend.
+3. Submit one approved line at a time. Use `node "$STUDIO" generate --input '{"revision":"REV","id":"intro","text":"Welcome!","batchRole":"Mio","voiceId":"VOICE_ID","confirm":true}' --json` with the exact preview values. Advance only with the revision returned by that call. Stop on cancellation, a changed project, or any error. Inspect recordings and usage after an ambiguous failure. Never automatically retry a paid call, expand the approved list, auto-select, or apply the results.

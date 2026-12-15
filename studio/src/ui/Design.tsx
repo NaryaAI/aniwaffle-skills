@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { roleOf } from '../casting'
 import type { Translate } from './language'
 import type { DesignStatus, Line, Take } from '../types'
 import { Track } from './Track'
@@ -10,10 +11,13 @@ interface Options {
   revision: string
   t: Translate
   onTake: (take: Take) => Promise<void>
-  onVoice: (id: string, name: string) => void
+  onVoice: (id: string, name: string, sample: Take, expected: string) => Promise<void>
   close: () => void
 }
 export function Design({ line, text, revision, t, onTake, onVoice, close }: Options) {
+  // A project refresh must not silently retarget a design that is still being saved.
+  const [expected, advance] = useState(revision)
+  const role = roleOf(line)
   const [name, setName] = useState(line.role)
   const [language, setLanguage] = useState(/[ぁ-んァ-ン一-龠]/.test(text) ? 'ja' : 'en')
   const [sample, setSample] = useState(text.slice(0, 80))
@@ -23,7 +27,7 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
   const [take, setTake] = useState<Take>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const call = <T,>(action: string, fields = {}) => post<T>('design', { action, revision, ...fields })
+  const call = <T,>(action: string, fields = {}) => post<T>('design', { action, revision: expected, ...fields })
   useEffect(() => {
     call<{ available: boolean; languages: string[] }>('capabilities')
       .then((data) => {
@@ -53,20 +57,24 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
       if (!confirm(t('cost'))) return
       const d = draft ?? (await call<DesignStatus>('design', { description, language }))
       setDraft(d)
-      const result = await post<{ take: Take }>('generate', {
-        revision,
+      const result = await post<{ take: Take; revision: string }>('generate', {
+        revision: expected,
         id: line.id,
         draftId: d.draftId,
+        audition: !!role,
         text: sample,
         confirm: true,
       })
+      advance(result.revision)
       setTake(result.take)
       await onTake(result.take)
     })
   const saved = draft && draft.state !== 'draft'
   return (
     <>
-      <h2>{t('design')}</h2>
+      <h2 aria-busy={busy}>
+        {t('design')} · {role || line.id}
+      </h2>
       <p>{t('designHelp')}</p>
       {error && <p role="alert">{error}</p>}
       {supported === undefined ? (
@@ -154,12 +162,15 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
               {draft.state === 'ready' && draft.voiceId && (
                 <button
                   className="primary"
-                  onClick={() => {
-                    onVoice(draft.voiceId!, name)
-                    close()
-                  }}
+                  disabled={busy}
+                  onClick={() =>
+                    task(async () => {
+                      await onVoice(draft.voiceId!, name, take, expected)
+                      close()
+                    })
+                  }
                 >
-                  {t('ready')}
+                  {t(role ? 'ready' : 'onlyLine')}
                 </button>
               )}
               {['failed', 'deleted'].includes(draft.state) && <p role="alert">{t('failed')}</p>}

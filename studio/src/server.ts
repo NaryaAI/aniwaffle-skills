@@ -47,7 +47,7 @@ function send(res: ServerResponse, status: number, data: unknown, type = 'applic
   res.end(type === 'application/json' ? JSON.stringify(data) : data)
 }
 const html = (theme: Theme) =>
-  '<!doctype html><html data-theme="' +
+  '<!doctype html><html data-view="file" data-theme="' +
   theme +
   '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>'
 
@@ -162,6 +162,11 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
         workspace: api?.organizationId,
       })
     }
+    if (req.method === 'GET' && path === '/api/portrait') {
+      const file = state.cast.find((c) => c.role === url.searchParams.get('role'))?.portrait
+      if (!file || file !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown portrait.' })
+      return send(res, 200, await store.sceneBytes(file), visualType(file))
+    }
     if (req.method === 'GET' && path === '/api/visual') {
       const visual = state.lines.find((line) => line.id === url.searchParams.get('id'))?.visual
       if (!visual || visual.path !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown scene.' })
@@ -170,7 +175,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
     if (req.method === 'GET' && path === '/api/audio') {
       const line = state.lines.find((l) => l.id === url.searchParams.get('id'))
       const take = url.searchParams.get('take')
-      const file = take ? line?.takes.find((t) => t.path === take)?.path : line?.path
+      const file = take ? line && [...line.takes, ...line.auditions].find((t) => t.path === take)?.path : line?.path
       if (!file) return send(res, 404, { error: 'Unknown audio.' })
       const bytes = await store.bytes(file)
       res.setHeader('X-Audio-SHA256', sha(bytes))
@@ -194,6 +199,13 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       }
       if (upload && Buffer.isBuffer(data.bytes))
         return send(res, 200, await importTake(store, state, data, str(data.name, 'name', 256), data.bytes))
+      if (path === '/api/cast') return send(res, 200, await store.castVoice(data))
+      if (path === '/api/keep') return send(res, 200, await store.keepAudition(state, data))
+      if (path === '/api/override') {
+        const id = str(data.id, 'id', 1024)
+        const voiceId = data.voiceId === null ? '' : str(data.voiceId, 'voiceId', 256)
+        return send(res, 200, await store.edit(state.revision, [{ id, voiceId }], true))
+      }
       if (path === '/api/script') {
         const id = str(data.id, 'id', 1024)
         check(typeof data.text === 'string', 'Enter dialogue text.')
