@@ -75,6 +75,11 @@ var revision = (value) => sha(JSON.stringify(value));
 function check(ok, message) {
   if (!ok) throw new Error(message);
 }
+function encodeProjectFile(value) {
+  const bytes = JSON.stringify(value, null, 2) + "\n";
+  check(Buffer.byteLength(bytes) <= 16 * 1024 * 1024, "Too much project data.");
+  return Buffer.from(bytes);
+}
 function record(value) {
   check(value && typeof value === "object" && !Array.isArray(value), "Expected a JSON object.");
   return value;
@@ -268,9 +273,7 @@ var StudioProject = class _StudioProject {
     }
   }
   async write(path, value) {
-    const bytes = JSON.stringify(value, null, 2) + "\n";
-    check(Buffer.byteLength(bytes) <= 16 * 1024 * 1024, "Too much project data.");
-    await this.replace(path, Buffer.from(bytes));
+    await this.replace(path, encodeProjectFile(value));
   }
   async replace(path, data, mode = 384) {
     const file = await this.file(path, true);
@@ -308,16 +311,19 @@ var StudioProject = class _StudioProject {
   // The editor and independent CLI processes can both write. Serialize the short
   // read/validate/rename section only, never hold this while waiting for speech.
   async mutate(work) {
-    const lock = await this.file(".aniwaffle/studio.lock", true);
+    return this.exclusive(".aniwaffle/studio.lock", work);
+  }
+  async exclusive(path, work) {
+    const lock = await this.file(path, true);
     try {
       await writeFile(lock, String(process.pid), { flag: "wx", mode: 384 });
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
       throw new StudioError({
-        message: "Studio write in progress. If interrupted, check the PID in .aniwaffle/studio.lock before removing it.",
+        message: "Studio operation in progress. If interrupted, check the PID in " + path + " before removing it.",
         code: "studio_busy",
         status: 409,
-        retryable: true
+        retryable: path === ".aniwaffle/studio.lock"
       });
     }
     try {
@@ -544,15 +550,27 @@ var StudioProject = class _StudioProject {
     const revision2 = await this.saveTake(line, take, state.revision);
     return { revision: revision2, take };
   }
+  async nextRecordings(line, take, audition) {
+    const previous = await this.read(recordings);
+    const takes = list(previous?.takes ?? [], "generated takes", 9999);
+    return {
+      version: 1,
+      takes: [...takes, { id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} }]
+    };
+  }
+  // The billing guard is per cue. It does not block editing while the CLI is
+  // waiting for speech. Check index capacity and revision before incurring cost.
+  async withGeneration(line, take, audition, expected, work) {
+    return this.exclusive(".aniwaffle/voice-" + sha(line.id) + ".lock", async () => {
+      encodeProjectFile(await this.nextRecordings(line, take, audition));
+      assertRevision(await this.load(), expected);
+      return work();
+    });
+  }
   async saveTake(line, take, expected, audition = false) {
     return this.mutate(async () => {
       if (expected !== void 0) assertRevision(await this.load(), expected);
-      const previous = await this.read(recordings);
-      const takes = list(previous?.takes ?? [], "generated takes", 9999);
-      await this.write(recordings, {
-        version: 1,
-        takes: [...takes, { id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} }]
-      });
+      await this.write(recordings, await this.nextRecordings(line, take, audition));
       return (await this.load()).revision;
     });
   }
@@ -1326,52 +1344,54 @@ async function generate(api, store, project, input) {
   const label = str(input.label, "label", 256, true);
   const path = ".aniwaffle/takes/" + randomUUID5() + ".wav";
   const output = await store.file(path, true);
-  let info;
-  try {
-    info = record(
-      draftId ? await api.run("voices preview-design", { draftId, text }, output) : await api.run("tts generate", { voiceId, text, outputFormat: "pcm_48000" }, output)
-    );
-  } catch (failure) {
-    if (!await store.bytes(path).catch(() => null)) throw failure;
+  const take = { path, text, voiceId, label: label || voiceId || "Voice Design · " + draftId.slice(-6) };
+  return store.withGeneration(line, take, input.audition === true, project.revision, async () => {
+    let info;
+    try {
+      info = record(
+        draftId ? await api.run("voices preview-design", { draftId, text }, output) : await api.run("tts generate", { voiceId, text, outputFormat: "pcm_48000" }, output)
+      );
+    } catch (failure) {
+      if (!await store.bytes(path).catch(() => null)) throw failure;
+      throw new StudioError({
+        code: "studio_output_unconfirmed",
+        status: 409,
+        retryable: false,
+        message: "The CLI left a recording at " + path + ". Inspect the WAV and usage before retrying."
+      });
+    }
+    const bytes = await store.bytes(path).catch(() => null);
+    if (!bytes || bytes.length <= 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" || bytes.readUInt32LE(4) !== bytes.length - 8) {
+      throw new StudioError({
+        code: "studio_output_invalid",
+        status: 502,
+        retryable: false,
+        message: "No complete WAV at " + path + ". Check usage before retrying."
+      });
+    }
+    for (const wait of [0, 60, 180, 450]) {
+      if (wait) await delay2(wait);
+      try {
+        const revision2 = await store.saveTake(line, take, project.revision, input.audition === true);
+        return {
+          id: line.id,
+          take,
+          durationMs: info.durationMs,
+          requestId: info.requestId,
+          revision: revision2
+        };
+      } catch (error) {
+        if (error instanceof StudioError && error.code === "studio_busy") continue;
+        break;
+      }
+    }
     throw new StudioError({
-      code: "studio_output_unconfirmed",
+      code: "studio_take_saved",
       status: 409,
       retryable: false,
-      message: "The CLI left a recording at " + path + ". Inspect the WAV and usage before retrying."
+      message: "Speech already generated at " + path + ". Do not regenerate. Run list and use edit to attach the file if missing.",
+      requestId: typeof info.requestId === "string" ? info.requestId : void 0
     });
-  }
-  const bytes = await store.bytes(path).catch(() => null);
-  if (!bytes || bytes.length <= 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" || bytes.readUInt32LE(4) !== bytes.length - 8) {
-    throw new StudioError({
-      code: "studio_output_invalid",
-      status: 502,
-      retryable: false,
-      message: "No complete WAV at " + path + ". Check usage before retrying."
-    });
-  }
-  const take = { path, text, voiceId, label: label || voiceId || "Voice Design · " + draftId.slice(-6) };
-  for (const wait of [0, 60, 180, 450]) {
-    if (wait) await delay2(wait);
-    try {
-      const revision2 = await store.saveTake(line, take, project.revision, input.audition === true);
-      return {
-        id: line.id,
-        take,
-        durationMs: info.durationMs,
-        requestId: info.requestId,
-        revision: revision2
-      };
-    } catch (error) {
-      if (error instanceof StudioError && error.code === "studio_busy") continue;
-      break;
-    }
-  }
-  throw new StudioError({
-    code: "studio_take_saved",
-    status: 409,
-    retryable: false,
-    message: "Speech already generated at " + path + ". Do not regenerate. Run list and use edit to attach the file if missing.",
-    requestId: typeof info.requestId === "string" ? info.requestId : void 0
   });
 }
 
@@ -1499,45 +1519,48 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
       stop();
       return;
     }
-    const state = await refresh(url.searchParams.has("refresh"));
-    if (req.method === "GET" && path === "/api/handoff")
-      return send(res, 200, await currentRequest(store, state.revision));
-    if (req.method === "GET" && path === "/api/state") {
-      if (url.searchParams.get("revision") === state.revision) return send(res, 204, null);
-      return send(res, 200, {
-        ...state,
-        playtest: !!game,
-        designSupported: api?.designSupported ?? false,
-        origin: api?.apiOrigin ?? null,
-        workspace: api?.organizationId
-      });
-    }
-    if (req.method === "GET" && path === "/api/portrait") {
-      const file = state.cast.find((c) => c.role === url.searchParams.get("role"))?.portrait;
-      if (!file || file !== url.searchParams.get("path")) return send(res, 404, { error: "Unknown portrait." });
-      return send(res, 200, await store.sceneBytes(file), visualType(file));
-    }
-    if (req.method === "GET" && path === "/api/visual") {
-      const visual2 = state.lines.find((line) => line.id === url.searchParams.get("id"))?.visual;
-      if (!visual2 || visual2.path !== url.searchParams.get("path")) return send(res, 404, { error: "Unknown scene." });
-      return send(res, 200, await store.sceneBytes(visual2.path), visualType(visual2.path));
-    }
-    if (req.method === "GET" && path === "/api/audio") {
-      const line = state.lines.find((l) => l.id === url.searchParams.get("id"));
-      const take = url.searchParams.get("take");
-      const file = take ? line && [...line.takes, ...line.auditions].find((t) => t.path === take)?.path : line?.path;
-      if (!file) return send(res, 404, { error: "Unknown audio." });
-      const bytes = await store.bytes(file);
-      res.setHeader("X-Audio-SHA256", sha(bytes));
-      return send(res, 200, bytes, contentType(file));
+    if (req.method === "GET") {
+      const state = await refresh(url.searchParams.has("refresh"));
+      if (req.method === "GET" && path === "/api/handoff")
+        return send(res, 200, await currentRequest(store, state.revision));
+      if (req.method === "GET" && path === "/api/state") {
+        if (url.searchParams.get("revision") === state.revision) return send(res, 204, null);
+        return send(res, 200, {
+          ...state,
+          playtest: !!game,
+          designSupported: api?.designSupported ?? false,
+          origin: api?.apiOrigin ?? null,
+          workspace: api?.organizationId
+        });
+      }
+      if (req.method === "GET" && path === "/api/portrait") {
+        const file = state.cast.find((c) => c.role === url.searchParams.get("role"))?.portrait;
+        if (!file || file !== url.searchParams.get("path")) return send(res, 404, { error: "Unknown portrait." });
+        return send(res, 200, await store.sceneBytes(file), visualType(file));
+      }
+      if (req.method === "GET" && path === "/api/visual") {
+        const visual2 = state.lines.find((line) => line.id === url.searchParams.get("id"))?.visual;
+        if (!visual2 || visual2.path !== url.searchParams.get("path")) return send(res, 404, { error: "Unknown scene." });
+        return send(res, 200, await store.sceneBytes(visual2.path), visualType(visual2.path));
+      }
+      if (req.method === "GET" && path === "/api/audio") {
+        const line = state.lines.find((l) => l.id === url.searchParams.get("id"));
+        const take = url.searchParams.get("take");
+        const file = take ? line && [...line.takes, ...line.auditions].find((t) => t.path === take)?.path : line?.path;
+        if (!file) return send(res, 404, { error: "Unknown audio." });
+        const bytes = await store.bytes(file);
+        res.setHeader("X-Audio-SHA256", sha(bytes));
+        return send(res, 200, bytes, contentType(file));
+      }
     }
     if (req.method !== "POST") return send(res, 404, { error: "Unknown route." });
     const data = await body(req, upload);
     if (busy) return send(res, 409, { error: "Wait for the active operation." });
-    if (data.revision !== state.revision)
-      return send(res, 409, { error: "Project changed. Refresh before continuing." });
     busy = true;
     try {
+      const state = await refresh();
+      if (data.revision !== state.revision)
+        return send(res, 409, { error: "Project changed. Refresh before continuing." });
       if (path === "/api/handoff") return send(res, 200, await requestAgent(store, state.revision, data.action));
       if (path === "/api/playtest") {
         check(game, "No playtest prepared. Ask the agent for a game copy.");

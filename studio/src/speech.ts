@@ -54,63 +54,65 @@ export async function generate(api: StudioApi, store: StudioProject, project: Pr
   const label = str(input.label, 'label', 256, true)
   const path = '.aniwaffle/takes/' + randomUUID() + '.wav'
   const output = await store.file(path, true)
-  let info: Input
-  try {
-    info = record(
-      draftId
-        ? await api.run('voices preview-design', { draftId, text }, output)
-        : await api.run('tts generate', { voiceId, text, outputFormat: 'pcm_48000' }, output),
-    )
-  } catch (failure) {
-    if (!(await store.bytes(path).catch(() => null))) throw failure
+  const take = { path, text, voiceId, label: label || voiceId || 'Voice Design · ' + draftId!.slice(-6) }
+  return store.withGeneration(line, take, input.audition === true, project.revision, async () => {
+    let info: Input
+    try {
+      info = record(
+        draftId
+          ? await api.run('voices preview-design', { draftId, text }, output)
+          : await api.run('tts generate', { voiceId, text, outputFormat: 'pcm_48000' }, output),
+      )
+    } catch (failure) {
+      if (!(await store.bytes(path).catch(() => null))) throw failure
+      throw new StudioError({
+        code: 'studio_output_unconfirmed',
+        status: 409,
+        retryable: false,
+        message: 'The CLI left a recording at ' + path + '. Inspect the WAV and usage before retrying.',
+      })
+    }
+    const bytes = await store.bytes(path).catch(() => null)
+    if (
+      !bytes ||
+      bytes.length <= 44 ||
+      bytes.toString('ascii', 0, 4) !== 'RIFF' ||
+      bytes.toString('ascii', 8, 12) !== 'WAVE' ||
+      bytes.readUInt32LE(4) !== bytes.length - 8
+    ) {
+      throw new StudioError({
+        code: 'studio_output_invalid',
+        status: 502,
+        retryable: false,
+        message: 'No complete WAV at ' + path + '. Check usage before retrying.',
+      })
+    }
+    // The platform request has already completed. Retry only local index contention.
+    for (const wait of [0, 60, 180, 450]) {
+      if (wait) await delay(wait)
+      try {
+        const revision = await store.saveTake(line, take, project.revision, input.audition === true)
+        return {
+          id: line.id,
+          take,
+          durationMs: info.durationMs,
+          requestId: info.requestId,
+          revision,
+        }
+      } catch (error) {
+        if (error instanceof StudioError && error.code === 'studio_busy') continue
+        break
+      }
+    }
     throw new StudioError({
-      code: 'studio_output_unconfirmed',
+      code: 'studio_take_saved',
       status: 409,
       retryable: false,
-      message: 'The CLI left a recording at ' + path + '. Inspect the WAV and usage before retrying.',
+      message:
+        'Speech already generated at ' +
+        path +
+        '. Do not regenerate. Run list and use edit to attach the file if missing.',
+      requestId: typeof info.requestId === 'string' ? info.requestId : undefined,
     })
-  }
-  const bytes = await store.bytes(path).catch(() => null)
-  if (
-    !bytes ||
-    bytes.length <= 44 ||
-    bytes.toString('ascii', 0, 4) !== 'RIFF' ||
-    bytes.toString('ascii', 8, 12) !== 'WAVE' ||
-    bytes.readUInt32LE(4) !== bytes.length - 8
-  ) {
-    throw new StudioError({
-      code: 'studio_output_invalid',
-      status: 502,
-      retryable: false,
-      message: 'No complete WAV at ' + path + '. Check usage before retrying.',
-    })
-  }
-  const take = { path, text, voiceId, label: label || voiceId || 'Voice Design · ' + draftId!.slice(-6) }
-  // The platform request has already completed. Retry only local index contention.
-  for (const wait of [0, 60, 180, 450]) {
-    if (wait) await delay(wait)
-    try {
-      const revision = await store.saveTake(line, take, project.revision, input.audition === true)
-      return {
-        id: line.id,
-        take,
-        durationMs: info.durationMs,
-        requestId: info.requestId,
-        revision,
-      }
-    } catch (error) {
-      if (error instanceof StudioError && error.code === 'studio_busy') continue
-      break
-    }
-  }
-  throw new StudioError({
-    code: 'studio_take_saved',
-    status: 409,
-    retryable: false,
-    message:
-      'Speech already generated at ' +
-      path +
-      '. Do not regenerate. Run list and use edit to attach the file if missing.',
-    requestId: typeof info.requestId === 'string' ? info.requestId : undefined,
   })
 }

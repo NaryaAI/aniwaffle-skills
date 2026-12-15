@@ -26,6 +26,11 @@ export const revision = (value: unknown) => sha(JSON.stringify(value))
 export function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message)
 }
+function encodeProjectFile(value: unknown) {
+  const bytes = JSON.stringify(value, null, 2) + '\n'
+  check(Buffer.byteLength(bytes) <= 16 * 1024 * 1024, 'Too much project data.')
+  return Buffer.from(bytes)
+}
 export function record(value: unknown): Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value), 'Expected a JSON object.')
   return value as Record<string, unknown>
@@ -230,9 +235,7 @@ export class StudioProject {
     }
   }
   async write(path: string, value: unknown) {
-    const bytes = JSON.stringify(value, null, 2) + '\n'
-    check(Buffer.byteLength(bytes) <= 16 * 1024 * 1024, 'Too much project data.')
-    await this.replace(path, Buffer.from(bytes))
+    await this.replace(path, encodeProjectFile(value))
   }
   async replace(path: string, data: Buffer, mode = 0o600) {
     const file = await this.file(path, true)
@@ -270,17 +273,19 @@ export class StudioProject {
   // The editor and independent CLI processes can both write. Serialize the short
   // read/validate/rename section only, never hold this while waiting for speech.
   async mutate<T>(work: () => Promise<T>) {
-    const lock = await this.file('.aniwaffle/studio.lock', true)
+    return this.exclusive('.aniwaffle/studio.lock', work)
+  }
+  private async exclusive<T>(path: string, work: () => Promise<T>) {
+    const lock = await this.file(path, true)
     try {
       await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
       throw new StudioError({
-        message:
-          'Studio write in progress. If interrupted, check the PID in .aniwaffle/studio.lock before removing it.',
+        message: 'Studio operation in progress. If interrupted, check the PID in ' + path + ' before removing it.',
         code: 'studio_busy',
         status: 409,
-        retryable: true,
+        retryable: path === '.aniwaffle/studio.lock',
       })
     }
     try {
@@ -519,15 +524,28 @@ export class StudioProject {
     const revision = await this.saveTake(line, take, state.revision)
     return { revision, take }
   }
+
+  private async nextRecordings(line: Line, take: Take, audition: boolean) {
+    const previous = await this.read(recordings)
+    const takes = list(previous?.takes ?? [], 'generated takes', 9999)
+    return {
+      version: 1,
+      takes: [...takes, { id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) }],
+    }
+  }
+  // The billing guard is per cue. It does not block editing while the CLI is
+  // waiting for speech. Check index capacity and revision before incurring cost.
+  async withGeneration<T>(line: Line, take: Take, audition: boolean, expected: string, work: () => Promise<T>) {
+    return this.exclusive('.aniwaffle/voice-' + sha(line.id) + '.lock', async () => {
+      encodeProjectFile(await this.nextRecordings(line, take, audition))
+      assertRevision(await this.load(), expected)
+      return work()
+    })
+  }
   async saveTake(line: Line, take: Take, expected?: string, audition = false) {
     return this.mutate(async () => {
       if (expected !== undefined) assertRevision(await this.load(), expected)
-      const previous = await this.read(recordings)
-      const takes = list(previous?.takes ?? [], 'generated takes', 9999)
-      await this.write(recordings, {
-        version: 1,
-        takes: [...takes, { id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) }],
-      })
+      await this.write(recordings, await this.nextRecordings(line, take, audition))
       return (await this.load()).revision
     })
   }

@@ -149,45 +149,49 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       stop()
       return
     }
-    const state = await refresh(url.searchParams.has('refresh'))
-    if (req.method === 'GET' && path === '/api/handoff')
-      return send(res, 200, await currentRequest(store, state.revision))
-    if (req.method === 'GET' && path === '/api/state') {
-      if (url.searchParams.get('revision') === state.revision) return send(res, 204, null)
-      return send(res, 200, {
-        ...state,
-        playtest: !!game,
-        designSupported: api?.designSupported ?? false,
-        origin: api?.apiOrigin ?? null,
-        workspace: api?.organizationId,
-      })
-    }
-    if (req.method === 'GET' && path === '/api/portrait') {
-      const file = state.cast.find((c) => c.role === url.searchParams.get('role'))?.portrait
-      if (!file || file !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown portrait.' })
-      return send(res, 200, await store.sceneBytes(file), visualType(file))
-    }
-    if (req.method === 'GET' && path === '/api/visual') {
-      const visual = state.lines.find((line) => line.id === url.searchParams.get('id'))?.visual
-      if (!visual || visual.path !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown scene.' })
-      return send(res, 200, await store.sceneBytes(visual.path), visualType(visual.path))
-    }
-    if (req.method === 'GET' && path === '/api/audio') {
-      const line = state.lines.find((l) => l.id === url.searchParams.get('id'))
-      const take = url.searchParams.get('take')
-      const file = take ? line && [...line.takes, ...line.auditions].find((t) => t.path === take)?.path : line?.path
-      if (!file) return send(res, 404, { error: 'Unknown audio.' })
-      const bytes = await store.bytes(file)
-      res.setHeader('X-Audio-SHA256', sha(bytes))
-      return send(res, 200, bytes, contentType(file))
+    if (req.method === 'GET') {
+      const state = await refresh(url.searchParams.has('refresh'))
+      if (req.method === 'GET' && path === '/api/handoff')
+        return send(res, 200, await currentRequest(store, state.revision))
+      if (req.method === 'GET' && path === '/api/state') {
+        if (url.searchParams.get('revision') === state.revision) return send(res, 204, null)
+        return send(res, 200, {
+          ...state,
+          playtest: !!game,
+          designSupported: api?.designSupported ?? false,
+          origin: api?.apiOrigin ?? null,
+          workspace: api?.organizationId,
+        })
+      }
+      if (req.method === 'GET' && path === '/api/portrait') {
+        const file = state.cast.find((c) => c.role === url.searchParams.get('role'))?.portrait
+        if (!file || file !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown portrait.' })
+        return send(res, 200, await store.sceneBytes(file), visualType(file))
+      }
+      if (req.method === 'GET' && path === '/api/visual') {
+        const visual = state.lines.find((line) => line.id === url.searchParams.get('id'))?.visual
+        if (!visual || visual.path !== url.searchParams.get('path')) return send(res, 404, { error: 'Unknown scene.' })
+        return send(res, 200, await store.sceneBytes(visual.path), visualType(visual.path))
+      }
+      if (req.method === 'GET' && path === '/api/audio') {
+        const line = state.lines.find((l) => l.id === url.searchParams.get('id'))
+        const take = url.searchParams.get('take')
+        const file = take ? line && [...line.takes, ...line.auditions].find((t) => t.path === take)?.path : line?.path
+        if (!file) return send(res, 404, { error: 'Unknown audio.' })
+        const bytes = await store.bytes(file)
+        res.setHeader('X-Audio-SHA256', sha(bytes))
+        return send(res, 200, bytes, contentType(file))
+      }
     }
     if (req.method !== 'POST') return send(res, 404, { error: 'Unknown route.' })
     const data = await body(req, upload)
     if (busy) return send(res, 409, { error: 'Wait for the active operation.' })
-    if (data.revision !== state.revision)
-      return send(res, 409, { error: 'Project changed. Refresh before continuing.' })
     busy = true
     try {
+      // Another writer may have committed while this request was uploading.
+      const state = await refresh()
+      if (data.revision !== state.revision)
+        return send(res, 409, { error: 'Project changed. Refresh before continuing.' })
       if (path === '/api/handoff') return send(res, 200, await requestAgent(store, state.revision, data.action))
       if (path === '/api/playtest') {
         check(game, 'No playtest prepared. Ask the agent for a game copy.')

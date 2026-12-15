@@ -361,10 +361,11 @@ function App() {
       })
       await onTake(take)
     })
-  const keep = () =>
+  const keep = (sample: Take) =>
     task(async () => {
-      if (!reusable) return
-      const { take } = await post<{ take: Take }>('keep', { revision, id: line.id, path: reusable.path })
+      if (dirty || sample.text !== line.text) return
+      const { take } = await post<{ take: Take }>('keep', { revision, id: line.id, path: sample.path })
+      if (casting) switchView('desk', line)
       await onTake(take)
     })
   const close = () => {
@@ -537,7 +538,7 @@ function App() {
           ) : casting ? (
             <Casting
               key={JSON.stringify([role, home?.voiceId, mediaVersion, state.audioRevision])}
-              {...{ state, line, step, t, load, setup, design, auto }}
+              {...{ state, line, step, t, load, setup, design, auto, keep, dirty }}
               busy={blocked}
               voices={catalog}
               assign={(v) => task(() => persistVoice(v))}
@@ -672,7 +673,7 @@ function App() {
               </div>
               <div className="actions">
                 {reusable && (
-                  <button className="primary keep" disabled={blocked} onClick={keep}>
+                  <button className="primary keep" disabled={blocked} onClick={() => keep(reusable)}>
                     <Icon name="headphones" />
                     {t('keepSample')}
                   </button>

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { CastMember, Line, Voice, StudioState } from '../types'
+import type { CastMember, Line, Voice, StudioState, Take } from '../types'
 import { roleOf, sampleFor } from '../casting'
 import { request } from './api'
 import { Icon } from './Icons'
@@ -56,6 +56,8 @@ interface Props {
   design: () => void
   assign: (voice: Voice | null) => void
   audition: (voice: Voice) => void
+  keep: (sample: Take) => void
+  dirty: boolean
   desk: () => void
   auto?: string
 }
@@ -86,6 +88,59 @@ export function VoiceInput({ t, apply, busy }: { t: Translate; apply: (id: strin
   )
 }
 
+// A paid preview can outlive the design dialog. Keep drafts and earlier
+// readings accessible even when they do not match a current candidate.
+function AuditionHistory({ line, t, keep, busy, dirty }: Pick<Props, 'line' | 't' | 'keep' | 'busy' | 'dirty'>) {
+  const [open, toggle] = useState(false)
+  const [limit, setLimit] = useState(6)
+  const shown = new Set<string>()
+  const recorded = new Set(line.takes.map((t) => t.path))
+  const earlier = line.auditions
+    .slice()
+    .reverse()
+    .filter((sample) => {
+      if (sample.voiceId && sample.text === line.text && !shown.has(sample.voiceId)) {
+        shown.add(sample.voiceId)
+        return false
+      }
+      return !recorded.has(sample.path)
+    })
+  if (!earlier.length) return null
+  return (
+    <section className="history">
+      <button className="link" aria-expanded={open} onClick={() => toggle(!open)}>
+        <Icon name={open ? 'down' : 'next'} />
+        {t('priorSamples')} · {earlier.length}
+      </button>
+      {open && (
+        <div className="takes">
+          {earlier.slice(0, limit).map((sample) => (
+            <div key={sample.path}>
+              <div className="record" data-tone="1">
+                <Track id={line.id} path={sample.path} t={t} track="b" title={sample.label}>
+                  <div className="trackName" title={sample.label}>
+                    <b>{sample.label}</b>
+                  </div>
+                </Track>
+                {!dirty && sample.text === line.text && (
+                  <button className="use" disabled={busy} onClick={() => keep(sample)}>
+                    {t('keepSample')}
+                  </button>
+                )}
+              </div>
+              <span className="prior">{sample.text}</span>
+            </div>
+          ))}
+          {earlier.length > limit && (
+            <button className="link" onClick={() => setLimit(limit + 6)}>
+              {t('showMore')}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
 export function Casting({
   state,
   line,
@@ -98,6 +153,8 @@ export function Casting({
   setup,
   assign,
   audition,
+  keep,
+  dirty,
   desk,
   auto,
 }: Props) {
@@ -229,6 +286,7 @@ export function Casting({
             )
           })}
         </div>
+        <AuditionHistory key={line.id} {...{ line, t, keep, busy, dirty }} />
         <div className="minorActions">
           {matching.length > limit && (
             <button className="link" onClick={() => setLimit(limit + 6)}>

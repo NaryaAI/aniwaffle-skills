@@ -17,7 +17,9 @@ Run commands in the game root or add `--dir "$GAME"`. Resolve `STUDIO` as descri
 
 ## Listen before generating
 
-Reuse an existing take or audition when the speaker, voice and exact script match. If a new sample is needed, confirm the workspace, text and cost scope with the creator first. Run `node "$STUDIO" generate --input '{"revision":"REV","id":"intro","voiceId":"VOICE_ID","audition":true,"confirm":true}' --json`. This stores a candidate separately from recorded takes.
+Reuse an existing take or audition when the speaker, voice and exact script match. If a new sample is needed, confirm the workspace, text and cost scope with the creator first. Run `node "$STUDIO" generate --org WORKSPACE_ID --input '{"revision":"REV","id":"intro","voiceId":"VOICE_ID","audition":true,"confirm":true}' --json`. This stores a candidate separately from recorded takes.
+
+If the dialog was closed before assignment, return to the same audition line and expand **Drafts and earlier auditions** to play, download or reuse the recording. Only matching text can be reused as a take.
 
 For Voice Design, use the Casting dialog when the CLI and workspace support it. Preview a short line, save to the workspace only on request and wait for ready status before assignment. With the agent CLI, a draft audition uses `draftId` in place of `voiceId`. When assigning its ready voice, pass `"preview":{"id":"intro","path":"RETURNED_PATH"}` in the cast input to associate the draft sample.
 
@@ -27,4 +29,4 @@ Use `node "$STUDIO" keep --input '{"revision":"REV","id":"intro","path":"RETURNE
 
 1. Run `node "$STUDIO" batch --input '{"role":"Mio"}' --json` for a free preview. It returns the default voice, revision and ordered IDs with text. It excludes other roles, line overrides, saved script changes, originals, takes, choices and matching auditions. Local-only voices have no synthesis queue. The CLI sees saved edits only. Prefer the in-app review if the creator has unsaved text.
 2. Show the exact list, count, workspace and voice. Request approval for this scope before sending any text. A prepared batch or a cast choice grants no permission to spend.
-3. Submit one approved line at a time. Use `node "$STUDIO" generate --input '{"revision":"REV","id":"intro","text":"Welcome!","batchRole":"Mio","voiceId":"VOICE_ID","confirm":true}' --json` with the exact preview values. Advance only with the revision returned by that call. Stop on cancellation, a changed project, or any error. Inspect recordings and usage after an ambiguous failure. Never automatically retry a paid call, expand the approved list, auto-select, or apply the results.
+3. Submit one approved line at a time. Pin the same approved workspace with `--org` on each invocation. Use `node "$STUDIO" generate --org WORKSPACE_ID --input '{"revision":"REV","id":"intro","text":"Welcome!","batchRole":"Mio","voiceId":"VOICE_ID","confirm":true}' --json` with the exact preview values. Advance only with the revision returned by that call. Stop on cancellation, a changed project, or any error. Inspect recordings and usage after an ambiguous failure. Never automatically retry a paid call, expand the approved list, auto-select, or apply the results.

@@ -2,6 +2,7 @@ export const languages = ['en', 'ja', 'zh'] as const
 export type Language = (typeof languages)[number]
 const words = {
   oneLine: ['line', '行', '句'],
+  priorSamples: ['Drafts and earlier auditions', '下書きと過去の試聴', '草稿与历史样音'],
   noSample: ['No sample', '試聴なし', '本句暂无样音'],
   casting: ['Casting', 'キャスト', '角色选声'],
   studio: ['Recording', '収録', '录音台'],

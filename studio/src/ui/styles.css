@@ -2283,3 +2283,21 @@ dialog .clip {
     display: none;
   }
 }
+
+.history {
+  margin-top: 12px;
+}
+.history .takes {
+  margin-top: 8px;
+}
+.history .takes > div {
+  min-width: 0;
+}
+@media (max-width: 680px) {
+  .history .record {
+    flex-wrap: wrap;
+  }
+  .history .use {
+    margin-left: auto;
+  }
+}

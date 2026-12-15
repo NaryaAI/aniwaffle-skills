@@ -968,3 +968,58 @@ describe('casting and audition workflow', () => {
     expect(backend.run).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('before billing for a take', () => {
+  const input = { id: 'hi', confirm: true, voiceId: 'mio' }
+  it('does not call the platform if a previously loaded project is stale or the index is full', async () => {
+    const run = vi.fn()
+    const api = { apiOrigin: 'https://example.org', designSupported: false, run }
+    const { revision } = await store.init(fixture)
+    const state = await store.load()
+    await store.edit(revision, [{ id: 'hi', text: 'Edited during submission' }])
+    await expect(generate(api, store, state, input)).rejects.toMatchObject({ code: 'studio_revision_conflict' })
+    const full = Array.from({ length: 10000 }, () => ({ id: 'archived', original: null, path: 'bye.wav' }))
+    await store.write('.aniwaffle/takes/index.json', { version: 1, takes: full })
+    await expect(generate(api, store, await store.load(), input)).rejects.toThrow('generated takes')
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('checks serialized index size including the proposed transcript before sending speech', async () => {
+    await store.init(fixture)
+    const path = '.aniwaffle/takes/index.json'
+    const row = { id: 'archived', original: null, path: 'old.wav', text: '' }
+    const index = { version: 1, takes: [row] }
+    const free = 16 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(index, null, 2) + '\n')
+    row.text = 'x'.repeat(free - 128)
+    await store.write(path, index)
+    const run = vi.fn()
+    await expect(
+      generate({ apiOrigin: 'https://example.org', designSupported: false, run }, store, await store.load(), {
+        ...input,
+        text: 'y'.repeat(1024),
+      }),
+    ).rejects.toThrow('Too much project data')
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('excludes concurrent requests for the same cue across processes without blocking reads', async () => {
+    await store.init(fixture)
+    const state = await store.load()
+    const concurrent = await StudioProject.open(dir)
+    const run = vi.fn(async (_cmd: string, _fields: unknown, output?: string) => {
+      await expect(
+        generate(
+          { apiOrigin: 'https://example.org', designSupported: false, run: vi.fn() },
+          concurrent,
+          await concurrent.load(),
+          input,
+        ),
+      ).rejects.toMatchObject({ code: 'studio_busy', retryable: false })
+      await writeFile(output!, wav())
+      return {}
+    })
+    const api = { apiOrigin: 'https://example.org', designSupported: false, run }
+    await generate(api, store, state, input)
+    expect(run).toHaveBeenCalledTimes(1)
+    await expect(generate(api, concurrent, state, input)).rejects.toMatchObject({ code: 'studio_revision_conflict' })
+    expect((await store.load()).lines[0].takes).toHaveLength(2)
+  })
+})
