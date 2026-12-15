@@ -1143,6 +1143,8 @@ async function design(api, action2, input) {
   if (action2 === "status") return api.run("voices design-status", { draftId });
   throw new Error("Unknown design action.");
 }
+var RoundStopped = class extends Error {
+};
 async function generate(api, store, project, input, step) {
   const line = project.lines.find((l) => l.id === input.id);
   check(line, "Unknown line.");
@@ -1179,7 +1181,7 @@ async function generate(api, store, project, input, step) {
     input.audition === true,
     project.revision,
     async () => {
-      check(!step?.shouldStop(), "Round interrupted. Check the completed recordings.");
+      if (step?.shouldStop()) throw new RoundStopped();
       let info;
       try {
         info = record(
@@ -1323,7 +1325,11 @@ async function runRound(api, store, state, input, shouldStop = () => false) {
         confirm: true
       },
       { round, position: [...paths.keys()].filter((i) => i < index).length, speed: step.speed, shouldStop }
-    );
+    ).catch((error) => {
+      if (error instanceof RoundStopped) return null;
+      throw error;
+    });
+    if (!result) break;
     paths.set(index, result.take.path);
     round.paths = ordered();
     revision2 = result.revision;

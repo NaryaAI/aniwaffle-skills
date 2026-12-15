@@ -50,6 +50,9 @@ export async function design(api: StudioApi, action: string, input: Input) {
   throw new Error('Unknown design action.')
 }
 
+// Cancellation can arrive while waiting for the local generation lock.
+export class RoundStopped extends Error {}
+
 export async function generate(
   api: StudioApi,
   store: StudioProject,
@@ -96,7 +99,7 @@ export async function generate(
     input.audition === true,
     project.revision,
     async () => {
-      check(!step?.shouldStop(), 'Round interrupted. Check the completed recordings.')
+      if (step?.shouldStop()) throw new RoundStopped()
       let info: Input
       try {
         info = record(

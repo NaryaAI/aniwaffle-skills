@@ -1160,6 +1160,17 @@ describe('casting and audition workflow', () => {
       await server.close()
     }
   })
+  it('reports a clean stop between local preflight and the first paid request', async () => {
+    await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
+    const backend = api()
+    const state = await store.load()
+    const input = { mode: 'takes', id: 'hi', confirm: true, revision: state.revision }
+    const preflight = vi.spyOn(store, 'withGeneration')
+    const result = await runRound(backend, store, state, input, () => preflight.mock.calls.length > 0)
+    expect(result).toMatchObject({ stopped: true, completed: 0, round: { paths: [] } })
+    expect(backend.run).not.toHaveBeenCalled()
+    expect((await store.load()).revision).toBe(state.revision)
+  })
   it('keeps partial recordings on stop or error without retrying a billed step', async () => {
     await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
     const backend = api()

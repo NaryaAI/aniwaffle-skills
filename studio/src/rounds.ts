@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { auditionFor, roleOf, speeds, voiceFor } from './casting'
 import { assertRevision, check, list, parseVoice, type StudioProject } from './project'
-import { generate, type StudioApi } from './speech'
+import { generate, RoundStopped, type StudioApi } from './speech'
 import type { Project, Round, Voice } from './types'
 
 type Input = Record<string, unknown>
@@ -108,7 +108,11 @@ export async function runRound(
         confirm: true,
       },
       { round, position: [...paths.keys()].filter((i) => i < index).length, speed: step.speed, shouldStop },
-    )
+    ).catch((error) => {
+      if (error instanceof RoundStopped) return null
+      throw error
+    })
+    if (!result) break
     paths.set(index, result.take.path)
     round.paths = ordered()
     revision = result.revision
