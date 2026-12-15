@@ -183,9 +183,15 @@ var StudioProject = class _StudioProject {
       current = join(current, part);
       const parent = i !== segments.length - 1;
       if (parent && createParents) {
-        await mkdir(current, { mode: 448 }).catch((e) => {
-          if (e.code !== "EEXIST") throw e;
-        });
+        const created = await mkdir(current, { mode: 448 }).then(
+          () => true,
+          (e) => {
+            if (e.code !== "EEXIST") throw e;
+            return false;
+          }
+        );
+        if (created && i === 0 && part === ".aniwaffle")
+          await writeFile(join(current, ".gitignore"), "*\n", { mode: 384, flag: "wx" });
       }
       const info = await lstat(current).catch((e) => {
         if (!missing(e)) throw e;
@@ -733,8 +739,29 @@ function target(path) {
   );
   return path;
 }
-async function plan(store) {
-  const project = await store.load();
+var mediaKey = (path) => path.normalize("NFC").toLowerCase();
+function referenceGuard(project) {
+  const originals = /* @__PURE__ */ new Map();
+  const linked = /* @__PURE__ */ new Set();
+  for (const line of project.lines) {
+    if (line.path) {
+      const key = mediaKey(line.path);
+      originals.set(key, (originals.get(key) ?? 0) + 1);
+    }
+    for (const take of line.takes) linked.add(mediaKey(take.path));
+    if (line.visual) linked.add(mediaKey(line.visual.path));
+  }
+  return (path, take) => {
+    const key = mediaKey(path);
+    check(
+      (originals.get(key) ?? 0) <= 1 && !linked.has(key) && (!take || !originals.has(mediaKey(take))),
+      "Shared audio. Ask your agent to resolve references before replacing " + path
+    );
+  };
+}
+function plan(project) {
+  const guard = referenceGuard(project);
+  const byId = new Map(project.lines.map((l) => [l.id, l]));
   check(project.choices.length, "Choose at least one take first.");
   check(
     project.mode === "files",
@@ -745,21 +772,30 @@ async function plan(store) {
       choice.path && choice.originalSha256,
       "No original recording. Ask your agent to add the first voice cue to the game: " + choice.id
     );
-    const line = project.lines.find((l) => l.id === choice.id && l.path === choice.path);
+    const line = byId.get(choice.id);
     const take = line?.takes.find((t) => t.path === choice.take);
-    check(line && take && take.text === choice.text, "Selection changed. Review " + choice.id);
     check(
-      project.lines.filter((l) => l.path === choice.path).length === 1 && !project.lines.some((l) => l.path === choice.take),
-      "Shared audio. Ask your agent to resolve references before applying " + choice.id
+      line && line.path === choice.path && take && take.text === choice.text,
+      "Selection changed. Review " + choice.id
     );
+    guard(choice.path, choice.take);
     check(
       extname4(choice.path).toLowerCase() === extname4(choice.take).toLowerCase(),
       "Different containers. Ask your agent to convert the take to match " + choice.path + " first."
     );
-    return { path: target(choice.path), take: choice.take, before: choice.originalSha256, after: choice.takeSha256 };
+    return {
+      id: choice.id,
+      script: line.text,
+      recorded: take.text,
+      path: target(choice.path),
+      take: choice.take,
+      before: choice.originalSha256,
+      after: choice.takeSha256
+    };
   });
 }
-async function restorePlan(store) {
+async function restorePlan(store, project) {
+  const guard = referenceGuard(project);
   const previous = await store.read(history);
   check(previous && previous.state !== "undone", "No pending backup to restore.");
   const run2 = str(previous.run, "backup id", 36);
@@ -769,6 +805,7 @@ async function restorePlan(store) {
     const entry = record(raw);
     const path = target(str(entry.path, "path", 1024));
     if (sha(await store.bytes(path)) === entry.before) continue;
+    guard(path);
     changes.push({
       path,
       take: backup(run2, i, path),
@@ -787,26 +824,28 @@ async function verify(store, change) {
   return { before, after };
 }
 async function changeFiles(store, undo, confirm) {
-  const files = undo ? await restorePlan(store) : await plan(store);
+  const project = await store.load();
+  const files = undo ? await restorePlan(store, project) : plan(project);
   const action = undo ? "undo" : "apply";
-  const fingerprint = revision({ action, files });
+  const fingerprint = revision({ action, files, revision: project.revision });
   for (const file of files) await verify(store, file);
   if (confirm === void 0) return { action, files, confirm: fingerprint, preview: true };
   check(confirm === fingerprint, "Plan changed. Preview it again.");
   const run2 = randomUUID3();
+  const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }));
   if (!undo) {
     for (const [i, file] of files.entries()) {
       const path = await store.file(backup(run2, i, file.path), true);
       await writeFile3(path, (await verify(store, file)).before, { flag: "wx", mode: 384 });
     }
-    await store.write(history, { run: run2, files, state: "pending" });
+    await store.write(history, { run: run2, files: journal, state: "pending" });
   }
   for (const file of files) {
     const { after } = await verify(store, file);
     const mode = (await stat3(await store.file(file.path))).mode & 511;
     await store.replace(file.path, after, mode);
   }
-  await store.write(history, { run: run2, files, state: undo ? "undone" : "applied" });
+  await store.write(history, { run: run2, files: journal, state: undo ? "undone" : "applied" });
   if (!undo) {
     const saved = await store.read(selection);
     if (saved)

@@ -163,9 +163,17 @@ export class StudioProject {
       current = join(current, part)
       const parent = i !== segments.length - 1
       if (parent && createParents) {
-        await mkdir(current, { mode: 0o700 }).catch((e) => {
-          if (e.code !== 'EEXIST') throw e
-        })
+        const created = await mkdir(current, { mode: 0o700 }).then(
+          () => true,
+          (e) => {
+            if (e.code !== 'EEXIST') throw e
+            return false
+          },
+        )
+        // Keep private scripts, performances and backups out of ordinary git adds.
+        // Only initialize a new Studio directory. Existing project policy wins.
+        if (created && i === 0 && part === '.aniwaffle')
+          await writeFile(join(current, '.gitignore'), '*\n', { mode: 0o600, flag: 'wx' })
       }
       const info = await lstat(current).catch((e) => {
         if (!missing(e)) throw e

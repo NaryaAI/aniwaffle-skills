@@ -500,3 +500,51 @@ it('preserves the artifact and stops if a CLI exits ambiguously after writing to
   expect(await readFile(run.mock.calls[0][2]!)).toEqual(wav())
   expect((await store.load()).lines[0].takes).toHaveLength(1)
 })
+
+describe('reviewed replacements', () => {
+  it('requires fresh confirmation after a script change and shows both transcripts', async () => {
+    await store.init(fixture)
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const { confirm } = await changeFiles(store, false)
+    await store.edit((await store.load()).revision, [{ id: 'hi', text: 'Changed' }])
+    await expect(changeFiles(store, false, confirm)).rejects.toThrow('Plan changed')
+    const next = await changeFiles(store, false)
+    expect(next.files[0]).toMatchObject({ id: 'hi', script: 'Changed', recorded: 'Hello!' })
+    expect(next.confirm).not.toEqual(confirm)
+  })
+  it('protects another cue’s take through preview, apply and undo', async () => {
+    await store.init(fixture)
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const { confirm } = await changeFiles(store, false)
+    const link = async () => store.edit((await store.load()).revision, [{ id: 'bye', take: { path: 'hi.wav' } }])
+    await link()
+    await expect(changeFiles(store, false, confirm)).rejects.toThrow('Shared audio')
+    await store.write(manifest, fixture)
+    await changeFiles(store, false, confirm)
+    await link()
+    await expect(changeFiles(store, true)).rejects.toThrow('Shared audio')
+    expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of take.wav')
+  })
+  it('protects a WebM used as both scene and audio', async () => {
+    await writeFile(join(dir, 'a.webm'), 'a')
+    await writeFile(join(dir, 'b.webm'), 'b')
+    await store.init({
+      version: 1,
+      lines: [
+        { id: 'clip', path: 'a.webm', takes: [{ path: 'b.webm' }] },
+        { id: 'silent', text: 'Hi', path: null, visual: { kind: 'animation', path: 'a.webm' } },
+      ],
+    })
+    await store.select(await store.load(), 'clip', 'b.webm')
+    await expect(changeFiles(store, false)).rejects.toThrow('Shared audio')
+  })
+})
+
+it('excludes new private material from Git without replacing prior project policy', async () => {
+  const ignore = join(dir, '.aniwaffle', '.gitignore')
+  await store.init(fixture)
+  expect(await readFile(ignore, 'utf8')).toBe('*\n')
+  await writeFile(ignore, 'takes/\n')
+  await store.edit((await store.load()).revision, [{ id: 'hi', text: 'Scene two' }])
+  expect(await readFile(ignore, 'utf8')).toBe('takes/\n')
+})
