@@ -1012,7 +1012,7 @@ describe('before billing for a take', () => {
             { apiOrigin: 'https://example.org', designSupported: false, run: vi.fn() },
             concurrent,
             await concurrent.load(),
-            { ...input, id },
+            { ...input, id, text: 'Concurrent take' },
           ),
         ).rejects.toMatchObject({ code: 'studio_busy', retryable: false })
         await writeFile(output!, wav())
