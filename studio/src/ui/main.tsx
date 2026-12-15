@@ -104,6 +104,7 @@ function App() {
   const last = useRef('')
   const seq = useRef(0)
   const picker = useRef<HTMLInputElement>(null)
+  const importTarget = useRef<{ id: string; revision: string; text: string } | undefined>(undefined)
   const [over, setOver] = useState(false)
   const sync = async (force = false) => {
     const n = ++seq.current
@@ -308,6 +309,10 @@ function App() {
       if (dirty) {
         const result = await post<{ revision: string }>('script', { revision, id: line.id, text })
         expected = result.revision
+        // The saved text may stop matching the current search. Keep the edited
+        // cue active for the voice picker, file import and design preview.
+        setId(line.id)
+        setQuery('')
         update({ text: undefined, original: undefined })
         setSaved(identity)
         await sync(true)
@@ -391,7 +396,11 @@ function App() {
     setAuto(take.path)
     await sync(true)
   }
-  const addRecording = (files: FileList | null) =>
+  const openImport = () => {
+    importTarget.current = { id: line.id, revision, text }
+    picker.current?.click()
+  }
+  const addRecording = (files: FileList | null, target = { id: line.id, revision, text }) =>
     task(async () => {
       if (!line || !files?.length) return
       const file = files[0]!
@@ -403,9 +412,9 @@ function App() {
       )
         throw new Error(t('badFile'))
       const data = new FormData()
-      data.set('id', line.id)
-      data.set('revision', revision)
-      data.set('text', text)
+      data.set('id', target.id)
+      data.set('revision', target.revision)
+      data.set('text', target.text)
       data.set('file', file)
       const result = await post<{ take: Take }>('import', data)
       await onTake(result.take)
@@ -684,7 +693,7 @@ function App() {
                 type="file"
                 accept="audio/*"
                 onChange={(e) => {
-                  void addRecording(e.target.files)
+                  void addRecording(e.target.files, importTarget.current)
                   e.target.value = ''
                 }}
               />
@@ -848,12 +857,7 @@ function App() {
                       <Icon name="mic" />
                       {t(dirty ? (hasRecording ? 'saveRedub' : 'saveVoice') : hasRecording ? 'redub' : 'addVoice')}
                     </button>
-                    <button
-                      className="outline import"
-                      disabled={blocked}
-                      onClick={() => picker.current?.click()}
-                      title={t('drop')}
-                    >
+                    <button className="outline import" disabled={blocked} onClick={openImport} title={t('drop')}>
                       <Icon name="upload" />
                       {t('import')}
                     </button>
@@ -1000,13 +1004,14 @@ function App() {
         >
           <RoundDialog
             {...{ state, t, plan, close, catalog }}
+            activeId={line?.id}
             lock={setBusy}
             connect={setup}
             reload={fetchVoices}
             design={design}
             importAudio={() => {
               close()
-              picker.current?.click()
+              openImport()
             }}
             onTake={async (take) => {
               await onTake(take)

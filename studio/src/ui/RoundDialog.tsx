@@ -18,6 +18,7 @@ export interface RoundSetup {
 }
 export function RoundDialog({
   plan,
+  activeId,
   catalog,
   state,
   t,
@@ -31,6 +32,7 @@ export function RoundDialog({
   design,
 }: {
   plan: RoundSetup
+  activeId?: string
   catalog: Voice[]
   state: StudioState
   t: Translate
@@ -76,7 +78,9 @@ export function RoundDialog({
   const valid = casting ? total >= 3 && total <= 5 : !!voice && !!plan.origin
   const favorites = state.cast.find((m) => m.role === line.role.trim())?.favorites ?? []
   const rank = (v: Voice) => (v.id === plan.voice?.id ? 0 : favorites.some((f) => f.id === v.id) ? 1 : 2)
-  const changed = !started.current && (plan.revision !== state.revision || plan.connection !== state.connection)
+  const changed =
+    !started.current &&
+    (activeId !== line.id || plan.revision !== state.revision || plan.connection !== state.connection)
   const previous = new Set(line.rounds?.map((r) => r.key))
   const current = state.lines
     .find((l) => l.id === line.id)
@@ -174,7 +178,7 @@ export function RoundDialog({
             </>
           )}
           <p>{t('setupNote')}</p>
-          <button className="outline" onClick={importAudio}>
+          <button className="outline" disabled={changed} onClick={importAudio}>
             <Icon name="upload" />
             {t('import')}
           </button>
@@ -225,7 +229,7 @@ export function RoundDialog({
               <div className="pickHeader">
                 <strong>{t('dubVoice')}</strong>
                 {state.designSupported && (
-                  <button className="link" onClick={design}>
+                  <button className="link" disabled={changed} onClick={design}>
                     <Icon name="spark" />
                     {t('design')}
                   </button>

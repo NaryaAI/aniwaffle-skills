@@ -86,7 +86,7 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
           {simple && swap && (
             <button className="link against" onClick={swap.play}>
               <Icon name="swap" />
-              {t(swap.reference ? 'swapAudio' : 'hearOther')}
+              {t(swap.reference ? (chosen ? 'hearChosen' : 'swapAudio') : 'hearOther')}
             </button>
           )}
           {paths.length > 1 && (
