@@ -558,10 +558,10 @@ var StudioProject = class _StudioProject {
       takes: [...takes, { id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} }]
     };
   }
-  // The billing guard is per cue. It does not block editing while the CLI is
+  // All cues share a revision and index. Keep edits available while the CLI is
   // waiting for speech. Check index capacity and revision before incurring cost.
   async withGeneration(line, take, audition, expected, work) {
-    return this.exclusive(".aniwaffle/voice-" + sha(line.id) + ".lock", async () => {
+    return this.exclusive(".aniwaffle/generation.lock", async () => {
       encodeProjectFile(await this.nextRecordings(line, take, audition));
       assertRevision(await this.load(), expected);
       return work();

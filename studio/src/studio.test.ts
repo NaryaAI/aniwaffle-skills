@@ -1000,26 +1000,29 @@ describe('before billing for a take', () => {
     ).rejects.toThrow('Too much project data')
     expect(run).not.toHaveBeenCalled()
   })
-  it('excludes concurrent requests for the same cue across processes without blocking reads', async () => {
-    await store.init(fixture)
-    const state = await store.load()
-    const concurrent = await StudioProject.open(dir)
-    const run = vi.fn(async (_cmd: string, _fields: unknown, output?: string) => {
-      await expect(
-        generate(
-          { apiOrigin: 'https://example.org', designSupported: false, run: vi.fn() },
-          concurrent,
-          await concurrent.load(),
-          input,
-        ),
-      ).rejects.toMatchObject({ code: 'studio_busy', retryable: false })
-      await writeFile(output!, wav())
-      return {}
-    })
-    const api = { apiOrigin: 'https://example.org', designSupported: false, run }
-    await generate(api, store, state, input)
-    expect(run).toHaveBeenCalledTimes(1)
-    await expect(generate(api, concurrent, state, input)).rejects.toMatchObject({ code: 'studio_revision_conflict' })
-    expect((await store.load()).lines[0].takes).toHaveLength(2)
-  })
+  it.each(['hi', 'bye'])(
+    'excludes concurrent generation for %s across processes without blocking reads',
+    async (id) => {
+      await store.init(fixture)
+      const state = await store.load()
+      const concurrent = await StudioProject.open(dir)
+      const run = vi.fn(async (_cmd: string, _fields: unknown, output?: string) => {
+        await expect(
+          generate(
+            { apiOrigin: 'https://example.org', designSupported: false, run: vi.fn() },
+            concurrent,
+            await concurrent.load(),
+            { ...input, id },
+          ),
+        ).rejects.toMatchObject({ code: 'studio_busy', retryable: false })
+        await writeFile(output!, wav())
+        return {}
+      })
+      const api = { apiOrigin: 'https://example.org', designSupported: false, run }
+      await generate(api, store, state, input)
+      expect(run).toHaveBeenCalledTimes(1)
+      await expect(generate(api, concurrent, state, input)).rejects.toMatchObject({ code: 'studio_revision_conflict' })
+      expect((await store.load()).lines[0].takes).toHaveLength(2)
+    },
+  )
 })
