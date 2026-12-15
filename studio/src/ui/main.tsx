@@ -7,6 +7,7 @@ import { Design } from './Design'
 import { languages, translate, type Language } from './language'
 import { Scene } from './Scene'
 import { Icon } from './Icons'
+import { ThemeSwitch, useTheme } from './Theme'
 import './styles.css'
 
 const file = (path: string) => path.split('/').pop()!
@@ -46,6 +47,7 @@ interface Edit {
 function App() {
   const [lang, setLang] = useState(language)
   const t = translate(lang)
+  const theme = useTheme()
   const [state, setState] = useState<StudioState>()
   const [id, setId] = useState('')
   const [query, setQuery] = useState('')
@@ -294,10 +296,8 @@ function App() {
     <>
       <header>
         <div className="brand">
-          <span className="brandMark">
-            <Icon name="sound" />
-          </span>
-          Voice Studio
+          <img className="brandMark" width="36" height="36" alt="" src={theme.logo} />
+          <strong>Aniwaffle</strong> <span>Voice Studio</span>
         </div>
         <div className="project" title={project}>
           <Icon name="folder" />
@@ -305,13 +305,16 @@ function App() {
         </div>
         <button
           className={'connection ' + (origin ? 'online' : '')}
+          title={origin ? t('connected') : t('connect')}
           disabled={!!origin}
           onClick={() => setModal('setup')}
         >
           <i />
-          {origin ? 'Aniwaffle' : t('connect')}
+          <Icon name="plug" />
+          <span>{origin ? t('connected') : t('connect')}</span>
         </button>
-        <nav>
+        <ThemeSwitch t={t} theme={theme} />
+        <nav aria-label={t('language')}>
           {languages.map((l, i) => (
             <button key={l} aria-pressed={lang === l} onClick={() => setLang(l)}>
               {languagesUI[i]}
@@ -323,6 +326,7 @@ function App() {
           {t('review')} <b>{choices.length}</b>
         </button>
       </header>
+      {theme.saveFailed && <div role="alert">{t('themeFailed')}</div>}
       {(syncError || error) && (
         <div className="error" role="alert">
           {syncError || error}

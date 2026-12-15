@@ -14,7 +14,7 @@ Unified Aniwaffle Text to Speech skill covering:
 
 ### `aniwaffle-voice-studio` ([`skills/aniwaffle-voice-studio`](skills/aniwaffle-voice-studio))
 
-Ask your coding agent to “open Voice Studio for this game or visual novel and match each line to its scene.” The skill includes a local editor, an agent CLI and the [scene mapping guide](skills/aniwaffle-voice-studio/references/scenes.md). Use English, Japanese or Chinese to edit dialogue, preview frames and animations, import a performance and compare takes. The agent handles engine-specific mapping and approved changes.
+Ask your coding agent to “open Aniwaffle Voice Studio for this game or visual novel and match each line to its scene.” Choose Light, Dark or System in the header. Studio remembers this setting on your computer across restarts. The skill includes a local editor, an agent CLI and the [scene mapping guide](skills/aniwaffle-voice-studio/references/scenes.md). Use English, Japanese or Chinese to edit dialogue, preview frames and animations, import a performance and compare takes. The agent handles engine-specific mapping and approved changes.
 
 Copy the complete skill folder. From this repository, with Node.js 20.3+ installed, try the following.
 
@@ -55,7 +55,7 @@ Copy the desired skill directory from `skills/` into your agent's skills directo
 - **Codex:** `~/.agents/skills/aniwaffle/`
 - **Claude Code:** `~/.claude/skills/aniwaffle/`
 
-## Developing Voice Studio
+## Developing Aniwaffle Voice Studio
 
 Edit the TypeScript and React source in [studio/src](studio/src). Run `cd studio && npm ci && npm run build && npm test` with Node.js 22. Commit the regenerated script, UI assets and third-party notices together. Tests check that the skill matches the source and works when copied outside the repository. No game media or account credentials belong in the skill.
 

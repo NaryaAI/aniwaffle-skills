@@ -1,6 +1,17 @@
 export const languages = ['en', 'ja', 'zh'] as const
 export type Language = (typeof languages)[number]
 const words = {
+  theme: ['Appearance', '外観', '主题'],
+  light: ['Light theme', 'ライトモード', '浅色主题'],
+  dark: ['Dark theme', 'ダークモード', '深色主题'],
+  system: ['Use system theme', 'システム設定に合わせる', '跟随系统'],
+  themeFailed: [
+    'Theme changed for this tab only.',
+    'このタブにのみテーマを適用しました。',
+    '未能保存主题设置，本次页面仍可使用。',
+  ],
+  connected: ['Connected', '接続中', '已连接'],
+  language: ['Language', '言語', '语言'],
   agentSetup: [
     'Use aniwaffle-voice-studio to check my CLI and workspace, then reopen this project with --online. Let me generate takes in Studio.',
     'aniwaffle-voice-studio で CLI とワークスペースを確認し、このプロジェクトを --online で開き直してください。生成は私がスタジオで行います。',

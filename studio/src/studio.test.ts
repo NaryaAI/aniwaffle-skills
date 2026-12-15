@@ -548,3 +548,51 @@ it('excludes new private material from Git without replacing prior project polic
   await store.edit((await store.load()).revision, [{ id: 'hi', text: 'Scene two' }])
   expect(await readFile(ignore, 'utf8')).toBe('takes/\n')
 })
+
+describe('Aniwaffle Voice Studio appearance', () => {
+  it('restores the local theme on a new port without writing to the game or accepting arbitrary settings', async () => {
+    const home = join(dir, 'profile')
+    env.HOME = home
+    const before = await store.load()
+    const page = async () => {
+      const { url } = await cli('start', '--offline', '--no-open')
+      const { origin, hash } = new URL(url)
+      const html = () => fetch(origin).then((r) => r.text())
+      const change = (theme: unknown, authorized = true, source = origin) =>
+        fetch(origin + '/api/theme', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: source,
+            authorization: authorized ? 'Bearer ' + hash.slice(1) : '',
+          },
+          body: JSON.stringify({ theme }),
+        })
+      return { html, change }
+    }
+    try {
+      const { html, change } = await page()
+      expect(await html()).toContain('<title>Aniwaffle Voice Studio</title>')
+      expect(await html()).toContain('data-theme="system"')
+      expect((await change('dark', false)).status).toBe(401)
+      expect((await change('dark', true, 'https://example.org')).status).toBe(403)
+      for (const invalid of ['<script>', 'Dark', {}, true, undefined]) expect((await change(invalid)).status).toBe(400)
+      expect(await html()).toContain('data-theme="system"')
+      expect((await change('dark')).status).toBe(200)
+      expect((await stat(join(home, '.aniwaffle-voice-studio/theme'))).mode & 0o777).toBe(0o600)
+      await cli('stop')
+      const next = await page()
+      expect(await next.html()).toContain('data-theme="dark"')
+      for (const theme of ['light', 'system']) {
+        expect((await next.change(theme)).status).toBe(200)
+        expect(await next.html()).toContain('data-theme="' + theme + '"')
+      }
+      await writeFile(join(home, '.aniwaffle-voice-studio/theme'), 'invalid local data')
+      expect(await next.html()).toContain('data-theme="system"')
+      expect((await store.load()).revision).toBe(before.revision)
+      expect(await store.read(manifest)).toBeNull()
+    } finally {
+      await cli('stop')
+    }
+  }, 20000)
+})

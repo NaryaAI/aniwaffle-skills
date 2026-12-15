@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { readFile as readFile6, realpath as realpath2 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
@@ -537,8 +537,8 @@ async function connect(env, org, origin) {
 
 // src/commands.ts
 import { fork } from "node:child_process";
-import { readFile as readFile5, mkdir as mkdir2, writeFile as writeFile4, rm as rm3 } from "node:fs/promises";
-import { dirname, join as join2 } from "node:path";
+import { readFile as readFile5, mkdir as mkdir2, writeFile as writeFile5, rm as rm4 } from "node:fs/promises";
+import { dirname, join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/renpy.ts
@@ -864,8 +864,15 @@ async function changeFiles(store, undo, confirm) {
 
 // src/server.ts
 import { randomBytes } from "node:crypto";
-import { readFile as readFile4 } from "node:fs/promises";
+import { readFile as readFile4, rename as rename2, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { join as join2 } from "node:path";
 import { createServer } from "node:http";
+
+// src/theme.ts
+var themes = ["light", "dark", "system"];
+function isTheme(value) {
+  return themes.some((theme) => theme === value);
+}
 
 // src/speech.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -980,8 +987,21 @@ function send(res, status, data, type = "application/json") {
   });
   res.end(type === "application/json" ? JSON.stringify(data) : data);
 }
-var html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
-async function serveStudio(store, api) {
+var html = (theme) => '<!doctype html><html data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
+async function readTheme(config) {
+  const saved = config && await readFile4(join2(config, "theme"), "utf8").catch(() => null);
+  return isTheme(saved) ? saved : "system";
+}
+async function saveTheme(config, theme) {
+  const tmp = join2(config, "theme." + randomBytes(12).toString("hex"));
+  await writeFile4(tmp, theme, { mode: 384, flag: "wx" });
+  try {
+    await rename2(tmp, join2(config, "theme"));
+  } finally {
+    await rm3(tmp, { force: true });
+  }
+}
+async function serveStudio(store, api, config) {
   const token = randomBytes(32).toString("hex");
   let busy = false;
   let origin = "";
@@ -1004,7 +1024,8 @@ async function serveStudio(store, api) {
     if (req.headers.origin && req.headers.origin !== origin) return send(res, 403, { error: "Wrong origin." });
     const url = new URL(req.url ?? "/", origin);
     const path = url.pathname;
-    if (req.method === "GET" && path === "/") return send(res, 200, html, "text/html; charset=utf-8");
+    if (req.method === "GET" && path === "/")
+      return send(res, 200, html(await readTheme(config)), "text/html; charset=utf-8");
     if (req.method === "GET" && (path === "/studio.js" || path === "/studio.css")) {
       const script = path === "/studio.js";
       const file = script ? new URL("../assets/studio-ui.js", import.meta.url) : new URL("../assets/studio-ui.css", import.meta.url);
@@ -1018,6 +1039,12 @@ async function serveStudio(store, api) {
       return send(res, 403, { error: "Expected a same-origin request." });
     if (req.method === "GET" && path === "/api/session")
       return send(res, 200, { pid: process.pid, origin: api?.apiOrigin ?? null, workspace: api?.organizationId });
+    if (req.method === "POST" && path === "/api/theme" && config) {
+      const { theme } = await body(req, false);
+      check(isTheme(theme), "Invalid theme.");
+      await saveTheme(config, theme);
+      return send(res, 200, { theme });
+    }
     if (req.method === "POST" && path === "/api/stop") {
       if (busy) return send(res, 409, { error: "Studio is busy." });
       send(res, 200, { stopped: true });
@@ -1185,7 +1212,7 @@ async function run(command, body2, opts) {
     "Unknown input for " + command
   );
   const store = await StudioProject.open(opts.dir);
-  const file = join2(opts.config, sha(store.root) + ".session");
+  const file = join3(opts.config, sha(store.root) + ".session");
   if (command === "status" || command === "stop") {
     const active = await session(file, command === "stop");
     return command === "stop" ? { stopped: !!active } : active ? { running: true, ...active } : { running: false };
@@ -1206,7 +1233,7 @@ async function run(command, body2, opts) {
       opts.open?.(active.url);
       return { ...active, running: true, reused: false };
     }
-    const server = await serveStudio(store, opts.api);
+    const server = await serveStudio(store, opts.api, opts.config);
     let stop;
     const signal = new Promise((done) => {
       stop = done;
@@ -1215,11 +1242,11 @@ async function run(command, body2, opts) {
     process.once("SIGTERM", stop);
     try {
       await mkdir2(dirname(file), { mode: 448, recursive: true });
-      await rm3(file, { force: true });
-      await writeFile4(file, server.url, { mode: 384, flag: "wx" });
+      await rm4(file, { force: true });
+      await writeFile5(file, server.url, { mode: 384, flag: "wx" });
       const data = { url: server.url, pid: process.pid };
       opts.log(
-        opts.json ? JSON.stringify({ ok: true, event: "studio_serving", data }) : "Voice Studio · " + server.url + "\nPress Ctrl-C to stop."
+        opts.json ? JSON.stringify({ ok: true, event: "studio_serving", data }) : "Aniwaffle Voice Studio · " + server.url + "\nPress Ctrl-C to stop."
       );
       process.send?.(data);
       opts.open?.(server.url);
@@ -1228,7 +1255,7 @@ async function run(command, body2, opts) {
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
       await server.close();
-      if (await readFile5(file, "utf8").catch(() => null) === server.url) await rm3(file, { force: true });
+      if (await readFile5(file, "utf8").catch(() => null) === server.url) await rm4(file, { force: true });
     }
     return { stopped: true };
   }
@@ -1284,7 +1311,7 @@ async function runStudio(command, body2, opts) {
 }
 
 // src/cli.ts
-var usage = `Voice Studio · Node.js 20.3+
+var usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
@@ -1373,7 +1400,7 @@ async function runCli({
       await runStudio(cmd, body2, {
         dir: v.dir,
         env,
-        config: join3(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio"),
+        config: join4(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio"),
         api,
         json,
         open: v["no-open"] ? void 0 : openUrl,

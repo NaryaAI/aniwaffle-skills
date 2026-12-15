@@ -126,7 +126,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
       opts.open?.(active.url)
       return { ...active, running: true, reused: false }
     }
-    const server = await serveStudio(store, opts.api)
+    const server = await serveStudio(store, opts.api, opts.config)
     let stop: () => void
     const signal = new Promise<void>((done) => {
       stop = done
@@ -141,7 +141,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
       opts.log(
         opts.json
           ? JSON.stringify({ ok: true, event: 'studio_serving', data })
-          : 'Voice Studio · ' + server.url + '\nPress Ctrl-C to stop.',
+          : 'Aniwaffle Voice Studio · ' + server.url + '\nPress Ctrl-C to stop.',
       )
       process.send?.(data)
       opts.open?.(server.url)

@@ -9,7 +9,7 @@ import { runStudio, studioCommands } from './commands'
 import { StudioError } from './error'
 import { check, record } from './project'
 
-const usage = `Voice Studio · Node.js 20.3+
+const usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.

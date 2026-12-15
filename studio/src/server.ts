@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { isTheme, type Theme } from './theme'
 import { StudioError } from './error'
 import { importTake, maxImportBytes } from './import'
 import { catalog, design, generate, type StudioApi } from './speech'
@@ -43,10 +45,28 @@ function send(res: ServerResponse, status: number, data: unknown, type = 'applic
   })
   res.end(type === 'application/json' ? JSON.stringify(data) : data)
 }
-const html =
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>'
+const html = (theme: Theme) =>
+  '<!doctype html><html data-theme="' +
+  theme +
+  '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>'
 
-export async function serveStudio(store: StudioProject, api?: StudioApi) {
+// The loopback port changes on restart. Keep the preference in the local
+// Studio config directory, independent of the game and the browser origin.
+async function readTheme(config?: string): Promise<Theme> {
+  const saved = config && (await readFile(join(config, 'theme'), 'utf8').catch(() => null))
+  return isTheme(saved) ? saved : 'system'
+}
+async function saveTheme(config: string, theme: Theme) {
+  const tmp = join(config, 'theme.' + randomBytes(12).toString('hex'))
+  await writeFile(tmp, theme, { mode: 0o600, flag: 'wx' })
+  try {
+    await rename(tmp, join(config, 'theme'))
+  } finally {
+    await rm(tmp, { force: true })
+  }
+}
+
+export async function serveStudio(store: StudioProject, api?: StudioApi, config?: string) {
   const token = randomBytes(32).toString('hex')
   let busy = false
   let origin = ''
@@ -70,7 +90,8 @@ export async function serveStudio(store: StudioProject, api?: StudioApi) {
     if (req.headers.origin && req.headers.origin !== origin) return send(res, 403, { error: 'Wrong origin.' })
     const url = new URL(req.url ?? '/', origin)
     const path = url.pathname
-    if (req.method === 'GET' && path === '/') return send(res, 200, html, 'text/html; charset=utf-8')
+    if (req.method === 'GET' && path === '/')
+      return send(res, 200, html(await readTheme(config)), 'text/html; charset=utf-8')
     if (req.method === 'GET' && (path === '/studio.js' || path === '/studio.css')) {
       const script = path === '/studio.js'
       const file = script
@@ -91,6 +112,12 @@ export async function serveStudio(store: StudioProject, api?: StudioApi) {
       return send(res, 403, { error: 'Expected a same-origin request.' })
     if (req.method === 'GET' && path === '/api/session')
       return send(res, 200, { pid: process.pid, origin: api?.apiOrigin ?? null, workspace: api?.organizationId })
+    if (req.method === 'POST' && path === '/api/theme' && config) {
+      const { theme } = await body(req, false)
+      check(isTheme(theme), 'Invalid theme.')
+      await saveTheme(config, theme)
+      return send(res, 200, { theme })
+    }
     if (req.method === 'POST' && path === '/api/stop') {
       if (busy) return send(res, 409, { error: 'Studio is busy.' })
       send(res, 200, { stopped: true })

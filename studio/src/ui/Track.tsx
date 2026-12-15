@@ -137,7 +137,7 @@ export function Track({ track, id, path, t, onReady, onInteract }: Props) {
               clipPath={'url(#clip-' + track + ')'}
             />
             {duration > 0 && position > 0 && (
-              <path d={'M' + (512 * position) / duration + ' 0v40'} stroke="white" strokeWidth="1.4" />
+              <path d={'M' + (512 * position) / duration + ' 0v40'} stroke="var(--ink)" strokeWidth="1.4" />
             )}
           </svg>
           <input

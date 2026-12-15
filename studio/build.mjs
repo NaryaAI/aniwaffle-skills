@@ -29,6 +29,7 @@ await bundle('cli.ts', 'scripts/studio.mjs', {
 await bundle('ui/main.tsx', 'assets/studio-ui.js', {
   target: 'es2022',
   platform: 'browser',
+  loader: { '.png': 'dataurl', '.svg': 'dataurl' },
   format: 'iife',
   minify: true,
   jsx: 'automatic',
