@@ -73,6 +73,7 @@ export function Library({
         {searching || query ? (
           <input
             type="search"
+            disabled={busy}
             className="query"
             autoFocus
             aria-label={t('search')}
@@ -89,6 +90,7 @@ export function Library({
             {!casting && (
               <select
                 className="groupBy"
+                disabled={busy}
                 aria-label={t('groupBy')}
                 value={grouping}
                 onChange={(e) => {
@@ -105,6 +107,7 @@ export function Library({
         )}
         <button
           className="icon"
+          disabled={busy}
           aria-label={t('search')}
           onClick={() => {
             search(!searching && !query)
@@ -119,6 +122,7 @@ export function Library({
           {(['all', 'unselected', 'selected'] as const).map((f) => (
             <button
               key={f}
+              disabled={busy}
               aria-pressed={f === filter}
               onClick={() => {
                 setFilter(f)

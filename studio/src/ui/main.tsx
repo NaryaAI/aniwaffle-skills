@@ -71,7 +71,10 @@ function App() {
   const [canDesign, setCanDesign] = useState(false)
   const [locked, setLocked] = useState(false)
   const [audition, setAudition] = useState<{ voice: Voice; revision: string; connection?: number }>()
-  const keyFor = (l: Line) => JSON.stringify([state?.language, l.id, l.path])
+  // The source script is the same edition before and after a loose audio
+  // scan becomes a manifest, even if a language is inferred later.
+  const editionKey = (s?: StudioState) => (s?.language === s?.sourceLanguage ? '' : (s?.language ?? ''))
+  const keyFor = (l: Line) => JSON.stringify([editionKey(state), l.id, l.path])
   const [busy, setBusy] = useState(false)
   const [page, setPage] = useState<'design' | 'review' | 'game' | 'scenes' | 'batch' | 'round' | 'audition'>()
   const [preview, setPreview] = useState<{ url: string; revision: string; count: number }>()
@@ -125,8 +128,8 @@ function App() {
         setError('')
       } else if (next) {
         setLocked(false)
-        if (next.language !== activeLanguage.current) {
-          activeLanguage.current = next.language
+        if (editionKey(next) !== activeLanguage.current) {
+          activeLanguage.current = editionKey(next)
           setAuto(undefined)
           setReplay(undefined)
           setRoundView(undefined)
@@ -797,7 +800,7 @@ function App() {
                   <Scene
                     key={JSON.stringify([identity, line.visual, mediaVersion, state.audioRevision])}
                     {...{ lines, line, t, choice, sample, replay }}
-                    help={() => setPage('scenes')}
+                    help={busy ? undefined : () => setPage('scenes')}
                   />
                 </div>
                 <section className="scriptPane">

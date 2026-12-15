@@ -6,7 +6,7 @@ import { Icon } from './Icons'
 import { Track } from './Track'
 
 interface Props {
-  help: () => void
+  help?: () => void
   lines: Line[]
   line: Line
   t: Translate
@@ -259,7 +259,7 @@ export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
           <div className="missingScene">
             <Icon name="film" />
             <span>{failed ? t('missingMedia') : t('missingScene')}</span>
-            <button className="fixScene" onClick={help}>
+            <button className="fixScene" disabled={!help} onClick={help}>
               {t('sceneHelp')}
               <Icon name="next" />
             </button>
