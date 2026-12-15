@@ -81,7 +81,7 @@ export function Account({
         <>
           <p>{t('loginWhy')}</p>
           {mode === 'missing' && <p className="installNote">{t('installNote')}</p>}
-          {mode === 'signedOut' && (
+          {(mode === 'signedOut' || mode === 'invalidLogin') && (
             <button className="primary signIn" onClick={() => run('login')}>
               {t('signIn')}
               <Icon name="next" />

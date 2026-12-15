@@ -6,6 +6,8 @@ import { Icon } from './Icons'
 
 export interface Plan {
   role: string
+  origin: string
+  connection?: number
   voice: Voice
   revision: string
   lines: Line[]
@@ -16,7 +18,7 @@ export interface Plan {
 export function Batch({
   plan,
   t,
-  origin,
+  connection,
   revision,
   sync,
   close,
@@ -24,7 +26,7 @@ export function Batch({
 }: {
   plan: Plan
   t: Translate
-  origin: string
+  connection?: number
   revision: string
   sync: () => Promise<void>
   close: () => void
@@ -35,7 +37,7 @@ export function Batch({
     [running, run] = useState(false)
   const [count, done] = useState(0),
     [error, fail] = useState('')
-  const changed = !started && revision !== plan.revision
+  const changed = !started && (revision !== plan.revision || connection !== plan.connection)
   async function start() {
     if (started || changed) return
     setStarted(true)
@@ -48,6 +50,7 @@ export function Batch({
         const response = await post<{ revision: string }>('generate', {
           id: line.id,
           revision: version,
+          connection: plan.connection,
           voiceId: plan.voice.id,
           label: plan.voice.label,
           text: line.text,
@@ -74,7 +77,7 @@ export function Batch({
         {plan.voice.label} · {plan.lines.length} {t(plan.lines.length === 1 ? 'oneLine' : 'lines')}
       </b>
       <small>
-        {origin} · {plan.voice.id}
+        {plan.origin} · {plan.voice.id}
       </small>
       {!started && (
         <>

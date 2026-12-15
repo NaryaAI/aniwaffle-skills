@@ -9,13 +9,16 @@ interface Options {
   line: Line
   text: string
   revision: string
+  connection?: number
+  workspace: string
   t: Translate
   onTake: (take: Take) => Promise<void>
   onVoice: (id: string, name: string, sample: Take, expected: string) => Promise<void>
   close: () => void
 }
-export function Design({ line, text, revision, t, onTake, onVoice, close }: Options) {
+export function Design({ line, text, revision, connection, workspace, t, onTake, onVoice, close }: Options) {
   // A project refresh must not silently retarget a design that is still being saved.
+  const [reviewed] = useState({ connection, workspace })
   const [expected, advance] = useState(revision)
   const role = roleOf(line)
   const [name, setName] = useState(line.role)
@@ -27,7 +30,8 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
   const [take, setTake] = useState<Take>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const call = <T,>(action: string, fields = {}) => post<T>('design', { action, revision: expected, ...fields })
+  const call = <T,>(action: string, fields = {}) =>
+    post<T>('design', { action, revision: expected, connection: reviewed.connection, ...fields })
   useEffect(() => {
     call<{ available: boolean; languages: string[] }>('capabilities')
       .then((data) => {
@@ -54,11 +58,12 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
   }
   const preview = () =>
     task(async () => {
-      if (!confirm(t('cost'))) return
+      if (!confirm([t('cost'), reviewed.workspace, sample].join('\n'))) return
       const d = draft ?? (await call<DesignStatus>('design', { description, language }))
       setDraft(d)
       const result = await post<{ take: Take; revision: string }>('generate', {
         revision: expected,
+        connection: reviewed.connection,
         id: line.id,
         draftId: d.draftId,
         audition: !!role,
@@ -75,6 +80,7 @@ export function Design({ line, text, revision, t, onTake, onVoice, close }: Opti
       <h2 aria-busy={busy}>
         {t('design')} · {role || line.id}
       </h2>
+      <small>{reviewed.workspace}</small>
       <p>{t('designHelp')}</p>
       {error && <p role="alert">{error}</p>}
       {supported === undefined ? (

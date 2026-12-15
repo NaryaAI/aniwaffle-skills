@@ -145,7 +145,8 @@ function App() {
     (l) =>
       (casting
         ? !!roleOf(l)
-        : filter === 'all' || (filter === 'unselected' ? !selected.has(l.id) : selected.has(l.id))) &&
+        : filter === 'all' ||
+          (filter === 'unselected' ? !selected.has(l.id) || replay?.id === l.id : selected.has(l.id))) &&
       [l.id, l.path, l.role, l.scene, l.source, l.text, ...l.takes.map((t) => t.text)]
         .join(' ')
         .toLowerCase()
@@ -158,6 +159,7 @@ function App() {
   const series = casting ? matches.filter((l) => roleOf(l) === role) : matches
   const index = line ? series.indexOf(line) : -1
   function go(l: Line) {
+    setReplay(undefined)
     setId(l.id)
     setError('')
     setAuto(undefined)
@@ -325,8 +327,11 @@ function App() {
     task(async () => {
       await post('select', { revision, id, take, ...reviewed })
       if (advance) move(1)
+      else {
+        if (take) setId(id)
+        setReplay(take ? { id, path: take } : undefined)
+      }
       await sync(true)
-      if (take && !advance) setReplay({ id, path: take })
     })
   const onTake = async (take: Take) => {
     setAuto(take.path)
@@ -375,6 +380,7 @@ function App() {
         return
       const { take } = await post<{ take: Take }>('generate', {
         revision,
+        connection: state.connection,
         id: line.id,
         text: script,
         voiceId: chosenVoice.id,
@@ -436,10 +442,10 @@ function App() {
   const instruction = ticket
     ? t('readRequest')
     : choices.some((c) => !c.path)
-      ? t('linkCue') + '\n.aniwaffle/selection.json'
+      ? t('linkCue') + '\nstudio.mjs list --json → data.choices'
       : mode === 'packed'
-        ? t('packed') + '\n.aniwaffle/selection.json'
-        : t('apply') + '\n.aniwaffle/selection.json'
+        ? t('packed') + '\nstudio.mjs list --json → data.choices'
+        : t('apply') + '\nstudio.mjs list --json → data.choices'
   function download() {
     const blob = new Blob([JSON.stringify({ version: 1, project, mode, lines: choices }, null, 2)], {
       type: 'application/json',
@@ -545,9 +551,15 @@ function App() {
           grouping={casting ? 'role' : grouping}
           setGrouping={setGrouping}
           filter={filter}
-          setFilter={setFilter}
+          setFilter={(value) => {
+            setReplay(undefined)
+            setFilter(value)
+          }}
           query={query}
-          setQuery={setQuery}
+          setQuery={(value) => {
+            setReplay(undefined)
+            setQuery(value)
+          }}
         />
         <main>
           {busy && !modal && (
@@ -745,6 +757,8 @@ function App() {
                         return
                       }
                       setBatch({
+                        connection: state.connection,
+                        origin: origin + ' · ' + state.workspace,
                         role,
                         revision,
                         voice: { id: home.voiceId!, label: home.label || home.voiceId! },
@@ -864,7 +878,7 @@ function App() {
           <Batch
             plan={batch}
             t={t}
-            origin={origin + ' · ' + state.workspace}
+            connection={state.connection}
             revision={revision}
             sync={() => sync(true)}
             close={close}
@@ -902,6 +916,8 @@ function App() {
             t={t}
             line={line}
             revision={revision}
+            connection={state.connection}
+            workspace={origin + ' · ' + state.workspace}
             text={casting ? line.text : text}
             onTake={async () => {
               await sync(true)

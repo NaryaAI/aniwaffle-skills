@@ -31,13 +31,14 @@ var StudioError = class extends Error {
 };
 
 // src/dialogue.ts
-var other = /(?:^|[^a-z])(?:sfx|fx|se|bgs|bgm|music|mus|ost|soundtrack|effects?|soundeffects?|ambience|ambient|amb|foley|jingles?|loops?|audioeffects?)(?:$|[^a-z])|音效|音乐|音楽|効果音|环境音|環境音/i;
+var other = /(?:^|[^a-z])(?:ui|menu|sfx|fx|se|bgs|bgm|music|mus|ost|soundtrack|effects?|soundeffects?|ambience|ambient|amb|foley|jingles?|loops?|audioeffects?)(?:$|[^a-z])|音效|音乐|音楽|効果音|环境音|環境音/i;
 var speech = /(?:^|[^a-z])(?:vo|vox|voices?|voiceovers?|dialogues?|dialogs?|dlg|speech|spoken|narration|narrator|talk|lines?|dubbing|dialogueaudio|voiceacting)(?:$|[^a-z])|台词|台詞|配音|对白|對白|ボイス|セリフ|音声/i;
+var splitWords = (path) => path.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 function isOtherAudio(path) {
-  return typeof path === "string" && other.test(path);
+  return typeof path === "string" && (other.test(path) || other.test(splitWords(path)));
 }
 function likelyDialogue(path) {
-  return !isOtherAudio(path) && speech.test(path);
+  return !isOtherAudio(path) && (speech.test(path) || speech.test(splitWords(path)));
 }
 function dialogueOnly(project) {
   const lines = project.lines.filter((l) => l.kind === "voice");
@@ -1087,9 +1088,7 @@ async function mapScript(store, body2) {
     const get = (name) => lookup(row, str(custom[name] ?? name, name, 256, true));
     const type = lookup(row, "type");
     const category = get("kind");
-    const rawKind = (typeof category === "string" ? category.trim() : category) || (typeof type === "string" && /^(?:sfx|sound|effects?|sound[ _-]?effects?|music|bgm|bgs|fx|se|ambient|ambience|unknown|ui|menu)$/i.test(
-      type.trim()
-    ) ? type : void 0);
+    const rawKind = (typeof category === "string" ? category.trim() : category) || (typeof type === "string" && (isOtherAudio(type) || /^(?:sound|unknown)$/i.test(type.trim())) ? type : void 0);
     const kind = typeof rawKind === "string" ? rawKind.trim().toLowerCase() : rawKind;
     if (kind && !["voice", "dialogue", "dialog", "speech", "vo", "narration"].includes(String(kind)) || !kind && isOtherAudio(get("path"))) {
       warnings.push(source + " · skipped " + (kind || "non-dialogue audio"));
@@ -1668,8 +1667,9 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     const type = req.headers["content-type"] ?? "";
     if (req.method === "POST" && (req.headers.origin !== origin || !(upload ? type.startsWith("multipart/form-data;") : type === "application/json")))
       return send(res, 403, { error: "Expected a same-origin request." });
-    const api = account ? account.api : initialApi;
-    if (req.method === "GET" && path === "/api/session")
+    const currentApi = () => account ? account.api : initialApi;
+    if (req.method === "GET" && path === "/api/session") {
+      const api = currentApi();
       return send(res, 200, {
         pid: process.pid,
         accountSetup: true,
@@ -1678,6 +1678,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         origin: api?.apiOrigin ?? null,
         workspace: api?.organizationId
       });
+    }
     if (req.method === "POST" && path === "/api/theme" && config) {
       const { theme } = await body(req, false);
       check(isTheme(theme), "Invalid theme.");
@@ -1696,6 +1697,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       if (req.method === "GET" && path === "/api/handoff")
         return send(res, 200, await currentRequest(store, state.revision));
       if (req.method === "GET" && path === "/api/state") {
+        const api = currentApi();
         if (url.searchParams.get("revision") === state.revision && Number(url.searchParams.get("connection")) === (account?.version ?? 0))
           return send(res, 204, null);
         return send(res, 200, {
@@ -1741,7 +1743,13 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         res.off("close", cancel);
       }
     }
-    if (path === "/api/voices" && api) return send(res, 200, await catalog(api));
+    if (path === "/api/voices") {
+      const api = currentApi();
+      if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to load voices." });
+      const voices = await catalog(api);
+      if (api !== currentApi()) return send(res, 409, { error: "Workspace changed. Reload the catalog." });
+      return send(res, 200, voices);
+    }
     if (busy) return send(res, 409, { error: "Wait for the active operation." });
     busy = true;
     try {
@@ -1789,6 +1797,9 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         );
         return send(res, 200, { saved: true });
       }
+      const api = currentApi();
+      if (account && data.connection !== account.version)
+        return send(res, 409, { error: "Workspace changed. Review the workspace before continuing." });
       if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to connect this project." });
       if (path === "/api/generate") return send(res, 200, await generate(api, store, state, data));
       if (path === "/api/design") return send(res, 200, await design(api, str(data.action, "action", 40), data));
@@ -1798,9 +1809,11 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     }
   }
   const server = createServer((req, res) => {
+    const version = account?.version;
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy();
-      if (error instanceof StudioError && error.code === "unauthorized") account?.invalidate();
+      if (error instanceof StudioError && error.code === "unauthorized" && account?.version === version)
+        account?.invalidate();
       const status = error instanceof StudioError ? error.status : 400;
       send(res, status && status >= 400 && status < 600 ? status : 500, {
         error: error instanceof Error ? error.message : "Studio failed."

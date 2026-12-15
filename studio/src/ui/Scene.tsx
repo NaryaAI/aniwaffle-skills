@@ -25,6 +25,7 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
   const audition = !current && !line.path ? sample : undefined
   const target = current?.path ?? line.path ?? audition?.path
   const [playing, setPlaying] = useState('')
+  const [paused, setPaused] = useState(true)
   const [waiting, setWaiting] = useState(false)
   const [bad, setBad] = useState(false)
   const [silentMotion, setSilentMotion] = useState(false)
@@ -83,17 +84,28 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
     function follow(event: Event) {
       const audio = event.target
       if (!(audio instanceof HTMLAudioElement) || !audio.dataset.clip) return
-      if (event.type === 'play') {
+      if (
+        event.type === 'play' ||
+        (event.type === 'seeking' &&
+          audio.paused &&
+          !audio.ended &&
+          (!playingTrack.current || playingTrack.current.paused))
+      ) {
+        setPaused(audio.paused)
         playingTrack.current = audio
         setPlaying(audio.dataset.clip)
         setBad(false)
       }
-      if (event.type === 'seeking' && audio.paused && !playingTrack.current) align(audio, true)
       if (playingTrack.current !== audio) return
       if (event.type === 'pause' || event.type === 'ended' || event.type === 'error') {
         video.current?.pause()
-        setPlaying('')
-        playingTrack.current = null
+        setPaused(true)
+        // A paused comparison keeps its own playhead, even when another
+        // recording is selected for the game. Replay returns to that choice.
+        if (event.type !== 'pause' || audio.ended) {
+          setPlaying('')
+          playingTrack.current = null
+        }
       } else align(audio, event.type === 'seeking' || event.type === 'play')
     }
     const events = ['play', 'pause', 'ended', 'seeking', 'timeupdate', 'error']
@@ -105,6 +117,13 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
   }, [])
   useEffect(() => {
     setBad(false)
+    if (playingTrack.current && (playingTrack.current.dataset.clip !== target || !playingTrack.current.isConnected)) {
+      playingTrack.current.pause()
+      playingTrack.current = null
+      setPaused(true)
+      setPlaying('')
+      video.current?.pause()
+    }
     if (!target) return
     const a = audioFor(target)
     if (!a) return
@@ -139,13 +158,12 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
       else void clip.play().catch(() => {})
       return
     }
-    const audio = audioFor(target)
+    const audio = !restart && playingTrack.current?.isConnected ? playingTrack.current : audioFor(target)
     if (!audio) return
-    const activeAudio = playingTrack.current ?? audio
-    const pause = !restart && !activeAudio.paused
+    const pause = !restart && !audio.paused
     document.dispatchEvent(new Event('studio:pause'))
     if (pause) {
-      activeAudio.pause()
+      audio.pause()
       return
     }
     if (restart || audio.ended) audio.currentTime = 0
@@ -155,11 +173,14 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
   }
   const previous = useRef(replay)
   useEffect(() => {
-    if (replay !== previous.current && replay?.id === line.id && replay.path === target) play(true)
-    previous.current = replay
-  }, [replay])
+    if (!replay) previous.current = undefined
+    else if (replay !== previous.current && replay.id === line.id && replay.path === target) {
+      previous.current = replay
+      play(true)
+    }
+  }, [replay, target])
   const i = lines.indexOf(line)
-  const active = target ? !!playing : silentMotion
+  const active = target ? !!playing && !paused : silentMotion
   const playable = target ? !!playing || (!bad && !waiting) : !!media?.video
   return (
     <div className="screen" ref={ref}>

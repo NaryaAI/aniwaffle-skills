@@ -59,6 +59,9 @@ describe('agent commands', () => {
     for (const f of [
       'voices/greeting.wav',
       'voices/sfx_step.wav',
+      'voices/sfxExplosion.wav',
+      'voices/themeMusic.ogg',
+      'voices/UI_Click.wav',
       'dialogue-42.ogg',
       'bgm_title.wav',
       'music.mp3',
@@ -1077,13 +1080,19 @@ fail('unsupported')
         headers: { ...headers, ...override },
         body: JSON.stringify({ action, workspace }),
       })
-    return { post, pid, get: (path: string) => fetch(origin + '/api/' + path, { headers }) }
+    return {
+      post,
+      pid,
+      send: (route: string, data: object) =>
+        fetch(origin + '/api/' + route, { method: 'POST', headers, body: JSON.stringify(data) }),
+      get: (path: string) => fetch(origin + '/api/' + path, { headers }),
+    }
   }
   it('checks first, signs in only on request and activates the chosen workspace in-place', async () => {
     expect(await cli('account')).toEqual({ state: 'missing' })
     await mockAccount()
     expect(await cli('account')).toEqual({ state: 'signedOut' })
-    const { pid, post, get } = await start()
+    const { pid, post, get, send } = await start()
     try {
       const state = await (await get('state')).json()
       expect(state).toMatchObject({ connection: 0, promptLogin: true, origin: null })
@@ -1106,6 +1115,10 @@ fail('unsupported')
         origin: 'https://speech.example',
       })
       expect(await cli('status')).toMatchObject({ pid, workspace: 'b', promptLogin: false })
+      const stale = { connection: state.connection, revision: state.revision, confirm: true }
+      expect((await send('generate', stale)).status).toBe(409)
+      expect((await send('generate', { ...stale, batchRole: 'Mio' })).status).toBe(409)
+      expect((await send('design', { ...stale, action: 'design' })).status).toBe(409)
       expect(await (await get('state?revision=' + state.revision + '&connection=0')).json()).toMatchObject({
         connection: 1,
         promptLogin: false,
@@ -1146,6 +1159,9 @@ describe('dialogue-only projects', () => {
       { kind: 'music' },
       { type: 'sound_effect' },
       { type: 'bgm' },
+      { type: 'background_music' },
+      { type: 'foley' },
+      { type: 'sound_fx' },
       { kind: 'unknown' },
       { path: 'music/foo.ogg' },
     ].map((row) => ({ ...row, text: 'Hello' }))
@@ -1155,7 +1171,7 @@ describe('dialogue-only projects', () => {
       { id: 'a', path: 'hi.wav', kind: 'voice' },
       { id: 'b', path: null, kind: 'voice' },
     ])
-    expect(warnings).toHaveLength(6)
+    expect(warnings).toHaveLength(9)
   })
   it('preserves historical choices while excluding non-dialogue from playback, handoff and apply', async () => {
     await writeFile(join(dir, 'music-take.wav'), 'music')

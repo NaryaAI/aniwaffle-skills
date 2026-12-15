@@ -166,12 +166,7 @@ export async function mapScript(store: StudioProject, body: Input) {
     const category = get('kind')
     const rawKind =
       (typeof category === 'string' ? category.trim() : category) ||
-      (typeof type === 'string' &&
-      /^(?:sfx|sound|effects?|sound[ _-]?effects?|music|bgm|bgs|fx|se|ambient|ambience|unknown|ui|menu)$/i.test(
-        type.trim(),
-      )
-        ? type
-        : undefined)
+      (typeof type === 'string' && (isOtherAudio(type) || /^(?:sound|unknown)$/i.test(type.trim())) ? type : undefined)
     const kind = typeof rawKind === 'string' ? rawKind.trim().toLowerCase() : rawKind
     if (
       (kind && !['voice', 'dialogue', 'dialog', 'speech', 'vo', 'narration'].includes(String(kind))) ||
