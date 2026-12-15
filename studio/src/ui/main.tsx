@@ -302,21 +302,21 @@ function App() {
       await fetchVoices()
     })
   const design = () => setModal(origin && state.designSupported ? 'design' : 'setup')
+  async function saveDraft() {
+    const result = await post<{ revision: string }>('script', { revision, id: line.id, text })
+    // Edited text may no longer match the search. Keep the current cue active
+    // for subsequent playback, file import and voice design.
+    setId(line.id)
+    setQuery('')
+    update({ text: undefined, original: undefined })
+    setSaved(identity)
+    await sync(true)
+    return result.revision
+  }
   const openRound = () =>
     task(async () => {
       if (!line || !text.trim() || conflict || (dirty && casting)) return
-      let expected = revision
-      if (dirty) {
-        const result = await post<{ revision: string }>('script', { revision, id: line.id, text })
-        expected = result.revision
-        // The saved text may stop matching the current search. Keep the edited
-        // cue active for the voice picker, file import and design preview.
-        setId(line.id)
-        setQuery('')
-        update({ text: undefined, original: undefined })
-        setSaved(identity)
-        await sync(true)
-      }
+      const expected = dirty ? await saveDraft() : revision
       setAuto(undefined)
       setPlan({
         mode: casting ? 'voices' : 'takes',
@@ -371,10 +371,7 @@ function App() {
   const saveLine = () =>
     task(async () => {
       if (!line || !dirty || conflict) return
-      await post('script', { revision, id: line.id, text })
-      update({ text: undefined, original: undefined })
-      await sync(true)
-      setSaved(identity)
+      await saveDraft()
     })
   const choose = (
     id: string,
