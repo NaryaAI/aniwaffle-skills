@@ -1,3 +1,4 @@
+import { Account } from './Account'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Handoff, Line, StudioState, Take, Voice } from '../types'
@@ -106,7 +107,7 @@ function App() {
       const next: StudioState | undefined = res.status === 204 ? undefined : await res.json()
       if (n !== seq.current) return
       if (next) {
-        last.current = next.revision
+        last.current = next.revision + '&connection=' + (next.connection ?? 0)
         setState(next)
       }
       setSyncError('')
@@ -136,12 +137,15 @@ function App() {
   }, [edits])
   const [view, setView] = useState<'cast' | 'desk'>()
   const [batch, setBatch] = useState<Plan>()
+  const [replay, setReplay] = useState<{ id: string; path: string }>()
   const [auto, setAuto] = useState<string>()
   const casting = view === 'cast'
   const selected = new Map(state?.choices.map((choice) => [choice.id, choice]))
   const filtered = (state?.lines ?? []).filter(
     (l) =>
-      (casting ? !!roleOf(l) : filter === 'all' || (filter === 'voice' ? l.kind === 'voice' : selected.has(l.id))) &&
+      (casting
+        ? !!roleOf(l)
+        : filter === 'all' || (filter === 'unselected' ? !selected.has(l.id) : selected.has(l.id))) &&
       [l.id, l.path, l.role, l.scene, l.source, l.text, ...l.takes.map((t) => t.text)]
         .join(' ')
         .toLowerCase()
@@ -199,6 +203,24 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const [dismissed, setDismissed] = useState<number>()
+  useEffect(() => {
+    if (state?.promptLogin && !state.origin && !modal && state.connection !== dismissed) setModal('setup')
+  }, [state?.promptLogin, state?.origin, state?.connection, modal, dismissed])
+  useEffect(() => {
+    if (!state?.origin) {
+      setVoices([])
+      return
+    }
+    const control = new AbortController()
+    request('voices', { revision: state.revision }, control.signal)
+      .then((r) => r.json())
+      .then((v) => {
+        if (!control.signal.aborted) setVoices(v)
+      })
+      .catch(() => {}) // Keep the explicit reload action for an unavailable catalog.
+    return () => control.abort()
+  }, [state?.origin, state?.workspace])
   const initial = useRef(false)
   useEffect(() => {
     if (!state || initial.current) return
@@ -304,6 +326,7 @@ function App() {
       await post('select', { revision, id, take, ...reviewed })
       if (advance) move(1)
       await sync(true)
+      if (take && !advance) setReplay({ id, path: take })
     })
   const onTake = async (take: Take) => {
     setAuto(take.path)
@@ -369,6 +392,7 @@ function App() {
       await onTake(take)
     })
   const close = () => {
+    if (modal === 'setup') setDismissed(state.connection)
     setPreview(undefined)
     setModal(undefined)
     setCopied(false)
@@ -479,6 +503,12 @@ function App() {
           </button>
         </nav>
         <div className="tools">
+          {!origin && !state.demo && (
+            <button className="outline loginEntry" disabled={busy} onClick={setup}>
+              <Icon name="cast" />
+              {t('connect')}
+            </button>
+          )}
           <ThemeSwitch t={t} theme={theme} />
           <label className="locale">
             <Icon name="globe" />
@@ -511,7 +541,7 @@ function App() {
       <div className="shell">
         <Library
           key={view}
-          {...{ state, line, t, busy, casting, groups, modified, reload, setup, go }}
+          {...{ state, line, t, busy, casting, groups, modified, reload, go }}
           grouping={casting ? 'role' : grouping}
           setGrouping={setGrouping}
           filter={filter}
@@ -582,7 +612,10 @@ function App() {
               </div>
               <div className="stage">
                 <div className="monitor">
-                  <Scene key={JSON.stringify([identity, line.visual, mediaVersion])} lines={lines} line={line} t={t} />
+                  <Scene
+                    key={JSON.stringify([identity, line.visual, mediaVersion, state.audioRevision])}
+                    {...{ lines, line, t, choice, sample, replay }}
+                  />
                 </div>
                 <div className="copy">
                   <div className="line">
@@ -841,26 +874,25 @@ function App() {
       )}
       {modal === 'setup' && (
         <Modal close={close}>
-          <h2>{origin ? t('design') : t('connect')}</h2>
-          {origin ? (
-            <p>{t('noDesignCli')}</p>
-          ) : (
+          {origin || state.demo ? (
             <>
-              <p>{t('setupNote')}</p>
-              <p>{t('setup')}</p>
-              <pre>
-                {
-                  'npm install -g @aniwaffle/cli\naniwaffle login\naniwaffle organizations list\naniwaffle organizations use -f organizationId=WORKSPACE_ID'
-                }
-              </pre>
-              <pre>{t('agentSetup')}</pre>
-              <button onClick={() => copy(t('agentSetup'))}>{copied ? t('copied') : t('copy')}</button>
-              {error && <p role="alert">{error}</p>}
+              <h2>{t(origin ? 'design' : 'signIn')}</h2>
+              <p>{t(origin ? 'noDesignCli' : 'setupNote')}</p>
+              <button className="primary" onClick={close}>
+                {t('close')}
+              </button>
             </>
+          ) : (
+            <Account
+              t={t}
+              logo={theme.logo}
+              close={close}
+              ready={() => {
+                close()
+                void sync(true)
+              }}
+            />
           )}
-          <button className="primary" onClick={close}>
-            {t('close')}
-          </button>
         </Modal>
       )}
       {modal === 'design' && line && (

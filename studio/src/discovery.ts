@@ -1,3 +1,4 @@
+import { likelyDialogue, isOtherAudio } from './dialogue'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { check, contentType, list, parseLine, record, str, visualType, type StudioProject } from './project'
@@ -27,7 +28,7 @@ export async function discover(store: StudioProject) {
     project: basename(store.root),
     engines: found,
     scripts: inventory((p) => script.test(p)),
-    audio: inventory(contentType),
+    audio: inventory((path) => contentType(path) && likelyDialogue(path)),
     visuals: inventory(visualType),
     archives: inventory((p) => /\.(rpa|pck|pak|bin|bundle|bank|assets|bnk|zip|asar)$/i.test(p)),
     readers: [
@@ -161,6 +162,24 @@ export async function mapScript(store: StudioProject, body: Input) {
   for (const [i, row] of data.entries()) {
     const source = file + '#' + (i + 1)
     const get = (name: (typeof fields)[number]) => lookup(row, str(custom[name] ?? name, name, 256, true))
+    const type = lookup(row, 'type')
+    const category = get('kind')
+    const rawKind =
+      (typeof category === 'string' ? category.trim() : category) ||
+      (typeof type === 'string' &&
+      /^(?:sfx|sound|effects?|sound[ _-]?effects?|music|bgm|bgs|fx|se|ambient|ambience|unknown|ui|menu)$/i.test(
+        type.trim(),
+      )
+        ? type
+        : undefined)
+    const kind = typeof rawKind === 'string' ? rawKind.trim().toLowerCase() : rawKind
+    if (
+      (kind && !['voice', 'dialogue', 'dialog', 'speech', 'vo', 'narration'].includes(String(kind))) ||
+      (!kind && isOtherAudio(get('path')))
+    ) {
+      warnings.push(source + ' · skipped ' + (kind || 'non-dialogue audio'))
+      continue
+    }
     const value = get('text'),
       key = get('id')
     check(
@@ -181,17 +200,13 @@ export async function mapScript(store: StudioProject, body: Input) {
       source: get('source') ?? source,
       role: get('role') ?? undefined,
       scene: get('scene') ?? undefined,
-      kind: get('kind') || 'voice',
+      kind: 'voice',
       voiceId: get('voiceId') ?? undefined,
       path: take || null,
       visual:
         typeof visual === 'string' && visual
           ? { path: visual, kind: visualType(visual)?.startsWith('video/') ? 'animation' : 'frame' }
           : visual || undefined,
-    }
-    if (!candidate.path && ['sfx', 'music', 'unknown'].includes(String(candidate.kind))) {
-      warnings.push(source + ' · skipped ' + candidate.kind + ' without audio')
-      continue
     }
     const line = parseLine(candidate)
     check(!seen.has(line.id), 'Duplicate cue id: ' + line.id)
@@ -206,18 +221,12 @@ export async function mapScript(store: StudioProject, body: Input) {
         return null
       })
       if (!info || !info.size) {
-        warnings.push(
-          source +
-            (kind === 'audio' && line.kind !== 'voice' ? ' · skipped ' + line.kind + ' · missing ' : ' · missing ') +
-            kind +
-            ' ' +
-            path,
-        )
+        warnings.push(source + ' · missing ' + kind + ' ' + path)
         if (kind === 'audio') line.path = null
         else delete line.visual
       }
     }
-    if (line.path || line.kind === 'voice') lines.push(line)
+    lines.push(line)
   }
   return { plan: { version: 1, project: basename(store.root), mode: body.mode ?? 'files', lines }, warnings }
 }

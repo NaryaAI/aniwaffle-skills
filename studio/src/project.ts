@@ -1,3 +1,4 @@
+import { likelyDialogue, dialogueOnly, isOtherAudio } from './dialogue'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
@@ -120,7 +121,7 @@ function parseMember(raw: unknown): CastMember {
 export function parseLine(raw: unknown): Line {
   const r = record(raw)
   const text = str(r.text, 'text', 5000, true)
-  const kind = r.kind ?? 'voice'
+  const kind = r.kind ?? (isOtherAudio(r.path) ? 'unknown' : 'voice')
   check(kind === 'voice' || kind === 'music' || kind === 'sfx' || kind === 'unknown', 'Invalid kind')
   const path = r.path === null ? null : audioPath(r.path)
   check(path || (text.trim() && kind === 'voice'), 'Unvoiced lines need dialogue text.')
@@ -267,7 +268,11 @@ export class StudioProject {
       version: 1,
       project: basename(this.root),
       mode: 'files',
-      lines: (await this.scan()).map((path) => ({ id: path, path, kind: 'unknown' })),
+      lines: (await this.scan((path) => contentType(path) && likelyDialogue(path))).map((path) => ({
+        id: path,
+        path,
+        kind: 'voice',
+      })),
     }
   }
   // The editor and independent CLI processes can both write. Serialize the short
@@ -437,7 +442,8 @@ export class StudioProject {
       revision: revision({ project, source, mode, cast, lines, choices, audioRevision }),
     }
   }
-  async validate(project: Project) {
+  async validate(full: Project) {
+    const project = dialogueOnly(full)
     const paths = new Set(
       project.lines.flatMap((l) => [...(l.path ? [l.path] : []), ...[...l.takes, ...l.auditions].map((t) => t.path)]),
     )
@@ -484,7 +490,11 @@ export class StudioProject {
     path: string | null,
     reviewed?: Pick<Choice, 'originalSha256' | 'takeSha256'>,
   ) {
-    const choices = state.choices.filter((c) => c.id !== id)
+    check(
+      state.lines.some((l) => l.id === id && l.kind === 'voice'),
+      'Unknown dialogue line.',
+    )
+    const choices: Choice[] = []
     if (path !== null) {
       const line = state.lines.find((x) => x.id === id)
       const take = line?.takes.find((t) => t.path === path)
@@ -510,8 +520,14 @@ export class StudioProject {
       })
     }
     await this.mutate(async () => {
-      assertRevision(await this.load(), state.revision)
-      await this.write(selection, { version: 1, project: state.project, mode: state.mode, lines: choices })
+      const current = await this.load()
+      assertRevision(current, state.revision)
+      await this.write(selection, {
+        version: 1,
+        project: state.project,
+        mode: state.mode,
+        lines: [...current.choices.filter((c) => c.id !== id), ...choices],
+      })
     })
   }
   async keepAudition(state: Project, input: Record<string, unknown>) {

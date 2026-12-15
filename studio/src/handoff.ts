@@ -1,3 +1,4 @@
+import { dialogueOnly } from './dialogue'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -20,7 +21,7 @@ export async function loadGame(store: StudioProject) {
 
 // Never pass project paths, the Studio URL or credentials to the embedded game.
 async function verified(store: StudioProject, revision: unknown, embed = false) {
-  const state = await store.load()
+  const state = dialogueOnly(await store.load())
   assertRevision(state, revision)
   check(state.choices.length, 'Select a take first.')
   const lines = new Map(state.lines.map((l) => [l.id, l]))
@@ -91,7 +92,7 @@ export async function waitForAgent(store: StudioProject, timeout: unknown = 0) {
   do {
     const data = await store.read(ticket)
     if (data && !data.message) {
-      const state = await store.load()
+      const state = dialogueOnly(await store.load())
       const request = await currentRequest(store, state.revision)
       if (request && !request.message) {
         const { choices } = await verified(store, state.revision)

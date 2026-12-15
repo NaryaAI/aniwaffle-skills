@@ -55,8 +55,18 @@ describe('agent commands', () => {
     await mkdir(join(dir, 'node_modules'))
     await writeFile(join(dir, 'node_modules', 'ignore.wav'), 'no')
     await symlink(join(dir, 'take.wav'), join(dir, 'link.wav'))
+    await mkdir(join(dir, 'voices'))
+    for (const f of [
+      'voices/greeting.wav',
+      'voices/sfx_step.wav',
+      'dialogue-42.ogg',
+      'bgm_title.wav',
+      'music.mp3',
+      'click.wav',
+    ])
+      await writeFile(join(dir, f), 'a')
     const scan = await call(['scan'])
-    expect(scan.data.lines.map((l: { id: string }) => l.id)).toEqual(['bye.wav', 'hi.wav', 'take.wav'])
+    expect(scan.data.lines.map((l: { id: string }) => l.id)).toEqual(['dialogue-42.ogg', 'voices/greeting.wav'])
     expect(await store.read(manifest)).toBeNull()
     expect(await call(['init', '--input', JSON.stringify(fixture)])).toMatchObject({
       code: 0,
@@ -198,7 +208,8 @@ describe('agent commands', () => {
     const read = async (cmd: string) =>
       JSON.parse((await promisify(execFile)(process.execPath, [local, cmd, '--json'], { env, cwd: dir })).stdout).data
     expect(await read('doctor')).toEqual({ offline: true, tts: false, voices: false, design: false })
-    expect((await read('list')).total).toBe(3)
+    await writeFile(join(dir, 'dialogue-1.wav'), 'test')
+    expect((await read('list')).total).toBe(1)
     expect(await call(['generate'])).toMatchObject({ code: 2 })
     expect(await call(['start', '--online', '--no-open'])).toMatchObject({ error: { code: 'cli_missing' } })
   })
@@ -405,6 +416,7 @@ label station:
     expect(await readFile(join(dir, 'game/script.rpy'), 'utf8')).toBe(script)
   })
   it('persists the first script edit during a scan and refuses stale saves', async () => {
+    await writeFile(join(dir, 'voice-hi.wav'), 'voice')
     const server = await serveStudio(store)
     try {
       const { origin, hash } = new URL(server.url)
@@ -414,11 +426,11 @@ label station:
         fetch(origin + '/api/script', {
           headers,
           method: 'POST',
-          body: JSON.stringify({ revision, id: 'hi.wav', text }),
+          body: JSON.stringify({ revision, id: 'voice-hi.wav', text }),
         })
       expect((await save('Almost there.')).status).toBe(200)
       expect((await save('Oops.')).status).toBe(409)
-      expect(await cli('list', '-f', 'id=hi.wav')).toMatchObject({
+      expect(await cli('list', '-f', 'id=voice-hi.wav')).toMatchObject({
         source: 'manifest',
         lines: [{ text: 'Almost there.' }],
       })
@@ -608,7 +620,7 @@ describe('cross-project preparation', () => {
     await symlink(join(dir, 'hi.wav'), join(dir, 'shortcut.mp3'))
     const result = await cli('discover')
     expect(result.engines).toEqual(expect.arrayContaining(['Web', 'Godot', 'Ren’Py', 'Ink', 'Unity', 'Unreal']))
-    expect(result.audio.count).toBe(3)
+    expect(result.audio.count).toBe(0)
     expect(result.archives.sample).toEqual(['game.pck'])
     expect(await store.read(manifest)).toBeNull()
   })
@@ -846,7 +858,6 @@ describe('casting and audition workflow', () => {
       'a',
       'unique',
       '',
-      '',
     ])
     expect(state.choices).toEqual(before.choices)
     expect(state.lines[0].takes).toEqual(before.lines[0].takes)
@@ -1025,4 +1036,163 @@ describe('before billing for a take', () => {
       expect((await store.load()).lines[0].takes).toHaveLength(2)
     },
   )
+})
+
+describe('sign-in on the local machine', () => {
+  async function mockAccount() {
+    env.PATH = dir
+    await writeFile(
+      join(dir, 'aniwaffle'),
+      '#!' +
+        process.execPath +
+        '\n' +
+        `
+const fs=require('node:fs'),args=process.argv.slice(2),file=process.env.HOME+'/signed-in'
+function done(data){console.log(JSON.stringify({ok:true,data:{...data,token:'hidden-test-token'}}));process.exit(0)}
+function fail(code){console.error(JSON.stringify({ok:false,error:{code,message:'hidden-test-token'}}));process.exit(1)}
+fs.appendFileSync(process.env.HOME+'/calls',args[0]+'\\n')
+if(args.includes('--help'))done({usage:'OK'})
+if(args[0]==='status'){
+ if(!fs.existsSync(file))fail('unauthorized')
+ done({apiOrigin:'https://speech.example'})
+}
+if(args[0]==='login'){
+ if(process.env.MOCK_FAILURE)fail('unauthorized')
+ fs.writeFileSync(file,'ok')
+ done({})
+}
+if(args[0]==='organizations')done({organizations:[{id:'a',name:'A',details:'hidden-test-token'},{id:'b',name:'B'}]})
+fail('unsupported')
+`,
+      { mode: 0o700 },
+    )
+  }
+  async function start(...args: string[]) {
+    const { url, pid } = await cli('start', '--no-open', ...args)
+    const { origin, hash } = new URL(url)
+    const headers = { origin, authorization: 'Bearer ' + hash.slice(1), 'content-type': 'application/json' }
+    const post = (action: string, workspace?: string, override = {}) =>
+      fetch(origin + '/api/account', {
+        method: 'POST',
+        headers: { ...headers, ...override },
+        body: JSON.stringify({ action, workspace }),
+      })
+    return { post, pid, get: (path: string) => fetch(origin + '/api/' + path, { headers }) }
+  }
+  it('checks first, signs in only on request and activates the chosen workspace in-place', async () => {
+    expect(await cli('account')).toEqual({ state: 'missing' })
+    await mockAccount()
+    expect(await cli('account')).toEqual({ state: 'signedOut' })
+    const { pid, post, get } = await start()
+    try {
+      const state = await (await get('state')).json()
+      expect(state).toMatchObject({ connection: 0, promptLogin: true, origin: null })
+      expect((await post('install', undefined, { authorization: '' })).status).toBe(401)
+      expect((await post('login', undefined, { origin: 'https://foreign.example' })).status).toBe(403)
+      expect(await (await post('check')).json()).toEqual({ state: 'signedOut' })
+      expect(await readFile(join(dir, 'calls'), 'utf8')).not.toContain('login')
+      expect(await (await post('login')).json()).toEqual({
+        state: 'workspace',
+        origin: 'https://speech.example',
+        workspaces: [
+          { id: 'a', name: 'A' },
+          { id: 'b', name: 'B' },
+        ],
+      })
+      expect(await (await post('choose', 'other')).json()).toEqual({ state: 'error' })
+      expect(await (await post('choose', 'b')).json()).toEqual({
+        state: 'ready',
+        workspace: 'b',
+        origin: 'https://speech.example',
+      })
+      expect(await cli('status')).toMatchObject({ pid, workspace: 'b', promptLogin: false })
+      expect(await (await get('state?revision=' + state.revision + '&connection=0')).json()).toMatchObject({
+        connection: 1,
+        promptLogin: false,
+        workspace: 'b',
+      })
+      expect((await get('state?revision=' + state.revision + '&connection=1')).status).toBe(204)
+      expect(await cli('account', '--org', 'a')).toEqual({
+        state: 'ready',
+        workspace: 'a',
+        origin: 'https://speech.example',
+      })
+      expect(await cli('account')).toMatchObject({ state: 'workspace' })
+    } finally {
+      await cli('stop')
+    }
+  }, 15000)
+  it('skips checks for offline review and never relays a failed login response', async () => {
+    await mockAccount()
+    env.MOCK_FAILURE = '1'
+    const { get, post } = await start('--offline')
+    try {
+      expect(await (await get('state')).json()).toMatchObject({ promptLogin: false, origin: null })
+      await expect(stat(join(dir, 'calls'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await (await post('login')).json()).toEqual({ state: 'error' })
+      expect((await cli('status')).origin).toBeNull()
+    } finally {
+      await cli('stop')
+    }
+  })
+})
+
+describe('dialogue-only projects', () => {
+  it('filters explicit kinds, sound events and non-dialogue paths before resolving media', async () => {
+    const entries = [
+      { id: 'a', kind: 'speech', path: 'hi.wav' },
+      { id: 'b', kind: 'narration' },
+      { kind: 'SFX', path: '../bad.wav' },
+      { kind: 'music' },
+      { type: 'sound_effect' },
+      { type: 'bgm' },
+      { kind: 'unknown' },
+      { path: 'music/foo.ogg' },
+    ].map((row) => ({ ...row, text: 'Hello' }))
+    await writeFile(join(dir, 'story.json'), JSON.stringify(entries))
+    const { plan, warnings } = await cli('map', '-f', 'file=story.json')
+    expect(plan.lines).toMatchObject([
+      { id: 'a', path: 'hi.wav', kind: 'voice' },
+      { id: 'b', path: null, kind: 'voice' },
+    ])
+    expect(warnings).toHaveLength(6)
+  })
+  it('preserves historical choices while excluding non-dialogue from playback, handoff and apply', async () => {
+    await writeFile(join(dir, 'music-take.wav'), 'music')
+    await store.init({
+      ...fixture,
+      lines: [fixture.lines[0], { ...fixture.lines[1], takes: [{ path: 'music-take.wav', label: 'Old' }] }],
+    })
+    await store.select(await store.load(), 'bye', 'music-take.wav')
+    await store.edit((await store.load()).revision, [{ id: 'bye', kind: 'music' }])
+    const { revision } = await cli('list')
+    expect(await cli('choose', '--input', JSON.stringify({ id: 'hi', take: 'take.wav', revision }))).toMatchObject({
+      choices: [{ id: 'hi' }],
+    })
+    const state = await cli('list')
+    expect(state).toMatchObject({ total: 1, lines: [{ id: 'hi' }], choices: [{ id: 'hi' }] })
+    expect(await cli('check')).toMatchObject({ lines: 1, selected: 1 })
+    const server = await serveStudio(store)
+    try {
+      const { origin, hash } = new URL(server.url)
+      const get = (path: string) =>
+        fetch(origin + '/api/' + path, { headers: { authorization: 'Bearer ' + hash.slice(1) } })
+      expect(await (await get('state')).json()).toMatchObject({ lines: [{ id: 'hi' }], choices: [{ id: 'hi' }] })
+      expect((await get('audio?id=bye')).status).toBe(404)
+    } finally {
+      await server.close()
+    }
+    await requestAgent(store, state.revision, 'apply-preview')
+    expect(await cli('wait')).toMatchObject({ choices: [{ id: 'hi' }] })
+    const preview = await changeFiles(store, false)
+    expect(preview.files).toMatchObject([{ path: 'hi.wav' }])
+    await changeFiles(store, false, preview.confirm)
+    expect((await store.load()).choices).toMatchObject([{ id: 'bye' }])
+    expect(await readFile(join(dir, 'bye.wav'), 'utf8')).toBe('sound of bye.wav')
+  })
+  it('guards audio shared with a hidden event', async () => {
+    await store.init({ ...fixture, lines: [fixture.lines[0], { id: 'event', kind: 'sfx', path: 'hi.wav' }] })
+    await store.select(await store.load(), 'hi', 'take.wav')
+    await expect(changeFiles(store, false)).rejects.toThrow('Shared audio')
+  })
 })

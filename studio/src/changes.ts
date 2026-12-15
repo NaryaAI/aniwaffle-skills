@@ -1,3 +1,4 @@
+import { dialogueOnly } from './dialogue'
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
 import { stat, writeFile } from 'node:fs/promises'
@@ -41,13 +42,14 @@ function referenceGuard(project: Project) {
   }
 }
 
-function plan(project: Project) {
-  const guard = referenceGuard(project)
+function plan(full: Project) {
+  const guard = referenceGuard(full)
+  const project = dialogueOnly(full)
   const byId = new Map(project.lines.map((l) => [l.id, l]))
   check(project.choices.length, 'Choose at least one take first.')
   check(
     project.mode === 'files',
-    'Packed project. Ask the current coding agent to apply .aniwaffle/selection.json with the project adapter.',
+    'Packed project. Ask the current coding agent to apply verified dialogue choices with the project adapter.',
   )
   return project.choices.map((choice) => {
     check(

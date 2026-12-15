@@ -1,3 +1,5 @@
+import { dialogueOnly } from './dialogue'
+import { StudioAccount, type AccountOptions } from './bridge'
 import { batchLines, voiceFor } from './casting'
 import { loadGame, waitForAgent, reply } from './handoff'
 import { fork } from 'node:child_process'
@@ -24,6 +26,7 @@ const inputs: Record<string, string[]> = {
   start: [],
   status: [],
   stop: [],
+  account: [],
   scan: [],
   check: [],
   init: ['version', 'mode', 'project', 'cast', 'lines'],
@@ -45,6 +48,7 @@ interface Options {
   config: string
   env: NodeJS.ProcessEnv
   playtest?: boolean
+  account: AccountOptions
   api?: StudioApi
   json: boolean
   open?: (url: string) => void
@@ -67,7 +71,14 @@ async function session(file: string, stop = false) {
   if (!response || response.status === 401 || response.status === 404) return null
   if (!response.ok) throw new Error('Studio is busy. Finish the current operation first.')
   return {
-    ...((await response.json()) as { pid: number; origin: string | null; workspace?: string; playtest?: boolean }),
+    ...((await response.json()) as {
+      pid: number
+      accountSetup?: boolean
+      promptLogin?: boolean
+      origin: string | null
+      workspace?: string
+      playtest?: boolean
+    }),
     url,
   }
 }
@@ -75,7 +86,9 @@ async function session(file: string, stop = false) {
 // A coding agent must be able to continue the same conversation after opening
 // the page. Detach only after the child has bound its port and reported readiness.
 async function background(root: string, options: Options) {
-  const { api } = options
+  const { api, account } = options
+  const origin = api?.apiOrigin || account.origin,
+    org = api?.organizationId || account.org
   const args = [
     'serve',
     '--dir',
@@ -83,8 +96,9 @@ async function background(root: string, options: Options) {
     '--json',
     '--no-open',
     ...(options.playtest ? ['--playtest'] : []),
-    ...(api ? ['--online', '--origin', api.apiOrigin] : ['--offline']),
-    ...(api?.organizationId ? ['--org', api.organizationId] : []),
+    ...(api ? ['--online'] : account.offline ? ['--offline'] : []),
+    ...(origin ? ['--origin', origin] : []),
+    ...(org ? ['--org', org] : []),
   ]
   const child = fork(fileURLToPath(import.meta.url), args, {
     env: options.env,
@@ -129,9 +143,15 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const existing = await session(file)
     if (existing) {
       check(
+        existing.accountSetup,
+        'A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again.',
+      )
+      check(
         !!existing.playtest === !!opts.playtest &&
-          existing.origin === (opts.api?.apiOrigin ?? null) &&
-          existing.workspace === opts.api?.organizationId,
+          (existing.origin ? !opts.account.offline : !!existing.promptLogin !== !!opts.account.offline) &&
+          (!opts.api || (existing.origin === opts.api.apiOrigin && existing.workspace === opts.api.organizationId)) &&
+          (!opts.account.org || existing.workspace === opts.account.org) &&
+          (!opts.account.origin || existing.origin === opts.account.origin),
         'Studio is already open with different connection settings. Run studio.mjs stop before switching.',
       )
       opts.open?.(existing.url)
@@ -144,7 +164,13 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
       opts.open?.(active.url)
       return { ...active, running: true, reused: false }
     }
-    const server = await serveStudio(store, opts.api, opts.config, opts.playtest)
+    const server = await serveStudio(
+      store,
+      opts.api,
+      opts.config,
+      opts.playtest,
+      new StudioAccount(opts.account, opts.api),
+    )
     let stop: () => void
     const signal = new Promise<void>((done) => {
       stop = done
@@ -185,7 +211,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
   if (command === 'map') return mapScript(store, body)
   if (command === 'renpy') return renpy(store)
   if (command === 'scan') return store.inventory()
-  const state = await store.load()
+  const state = dialogueOnly(await store.load())
   if (command === 'keep') return store.keepAudition(state, body)
   if (command === 'batch') {
     const role = str(body.role, 'role', 256).trim()
@@ -227,7 +253,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
   assertRevision(state, body.revision)
   if (command === 'choose') {
     await store.select(state, str(body.id, 'id', 1024), body.take === null ? null : str(body.take, 'take', 1024))
-    const latest = await store.load()
+    const latest = dialogueOnly(await store.load())
     return { revision: latest.revision, choices: latest.choices }
   }
   check(command === 'generate' && opts.api, 'Run aniwaffle login to generate speech.')

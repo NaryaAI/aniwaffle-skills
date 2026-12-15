@@ -20,7 +20,6 @@ interface Props {
   go: (l: Line) => void
   modified: (l: Line) => boolean
   reload: () => void
-  setup: () => void
   busy: boolean
 }
 
@@ -39,7 +38,6 @@ export function Library({
   go,
   modified,
   reload,
-  setup,
   busy,
 }: Props) {
   const [searching, search] = useState(false)
@@ -113,7 +111,7 @@ export function Library({
       </div>
       {!casting && (
         <div className="segments filters">
-          {(['all', 'voice', 'selected'] as const).map((f) => (
+          {(['all', 'unselected', 'selected'] as const).map((f) => (
             <button
               key={f}
               aria-pressed={f === filter}
@@ -200,15 +198,12 @@ export function Library({
           )
         })}
       </div>
-      <button
-        className="offline"
-        title={state.origin || t('setupNote')}
-        onClick={setup}
-        disabled={busy || !!state.origin}
-      >
-        <Icon name="plug" />
-        {state.origin ? t('connected') : t('connect')}
-      </button>
+      {state.origin && (
+        <div className="offline" title={state.origin || t('setupNote')}>
+          <Icon name="plug" />
+          {t('connected')} · {state.workspace}
+        </div>
+      )}
     </aside>
   )
 }

@@ -87,6 +87,7 @@ export function Track({ track, id, path, t, onReady, onInteract, children, onSta
   return (
     <div className="transport">
       <audio
+        data-clip={path}
         ref={ref}
         src={src || undefined}
         preload="auto"
@@ -101,11 +102,6 @@ export function Track({ track, id, path, t, onReady, onInteract, children, onSta
         onPlay={(e) => {
           onStart?.()
           for (const audio of document.querySelectorAll('audio')) if (audio !== e.currentTarget) audio.pause()
-          const video = e.currentTarget.closest('article')?.querySelector('video')
-          if (video?.readyState) {
-            video.currentTime = 0
-            void video.play().catch(() => {})
-          }
           setPlaying(true)
         }}
         onPause={() => setPlaying(false)}

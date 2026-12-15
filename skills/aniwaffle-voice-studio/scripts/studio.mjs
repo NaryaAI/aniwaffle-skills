@@ -4,14 +4,16 @@
 import { spawn } from "node:child_process";
 import { readFile as readFile8, realpath as realpath2 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 // src/bridge.ts
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute } from "node:path";
+import { delimiter, isAbsolute, join as join2 } from "node:path";
+import { mkdir as mkdir2 } from "node:fs/promises";
+import { promisify } from "node:util";
 
 // src/error.ts
 var StudioError = class extends Error {
@@ -27,6 +29,27 @@ var StudioError = class extends Error {
     this.requestId = details.requestId;
   }
 };
+
+// src/dialogue.ts
+var other = /(?:^|[^a-z])(?:sfx|fx|se|bgs|bgm|music|mus|ost|soundtrack|effects?|soundeffects?|ambience|ambient|amb|foley|jingles?|loops?|audioeffects?)(?:$|[^a-z])|音效|音乐|音楽|効果音|环境音|環境音/i;
+var speech = /(?:^|[^a-z])(?:vo|vox|voices?|voiceovers?|dialogues?|dialogs?|dlg|speech|spoken|narration|narrator|talk|lines?|dubbing|dialogueaudio|voiceacting)(?:$|[^a-z])|台词|台詞|配音|对白|對白|ボイス|セリフ|音声/i;
+function isOtherAudio(path) {
+  return typeof path === "string" && other.test(path);
+}
+function likelyDialogue(path) {
+  return !isOtherAudio(path) && speech.test(path);
+}
+function dialogueOnly(project) {
+  const lines = project.lines.filter((l) => l.kind === "voice");
+  const ids = new Set(lines.map((l) => l.id));
+  const roles = new Set(lines.map((l) => l.role.trim()));
+  return {
+    ...project,
+    lines,
+    choices: project.choices.filter((c) => ids.has(c.id)),
+    cast: project.cast.filter((m) => roles.has(m.role))
+  };
+}
 
 // src/project.ts
 import { createHash, randomUUID } from "node:crypto";
@@ -162,7 +185,7 @@ function parseMember(raw) {
 function parseLine(raw) {
   const r = record(raw);
   const text = str(r.text, "text", 5e3, true);
-  const kind = r.kind ?? "voice";
+  const kind = r.kind ?? (isOtherAudio(r.path) ? "unknown" : "voice");
   check(kind === "voice" || kind === "music" || kind === "sfx" || kind === "unknown", "Invalid kind");
   const path = r.path === null ? null : audioPath(r.path);
   check(path || text.trim() && kind === "voice", "Unvoiced lines need dialogue text.");
@@ -305,7 +328,11 @@ var StudioProject = class _StudioProject {
       version: 1,
       project: basename(this.root),
       mode: "files",
-      lines: (await this.scan()).map((path) => ({ id: path, path, kind: "unknown" }))
+      lines: (await this.scan((path) => contentType(path) && likelyDialogue(path))).map((path) => ({
+        id: path,
+        path,
+        kind: "voice"
+      }))
     };
   }
   // The editor and independent CLI processes can both write. Serialize the short
@@ -468,7 +495,8 @@ var StudioProject = class _StudioProject {
       revision: revision({ project, source, mode, cast, lines, choices, audioRevision })
     };
   }
-  async validate(project) {
+  async validate(full) {
+    const project = dialogueOnly(full);
     const paths = new Set(
       project.lines.flatMap((l) => [...l.path ? [l.path] : [], ...[...l.takes, ...l.auditions].map((t) => t.path)])
     );
@@ -510,7 +538,11 @@ var StudioProject = class _StudioProject {
     };
   }
   async select(state, id, path, reviewed) {
-    const choices = state.choices.filter((c) => c.id !== id);
+    check(
+      state.lines.some((l) => l.id === id && l.kind === "voice"),
+      "Unknown dialogue line."
+    );
+    const choices = [];
     if (path !== null) {
       const line = state.lines.find((x) => x.id === id);
       const take = line?.takes.find((t) => t.path === path);
@@ -536,8 +568,14 @@ var StudioProject = class _StudioProject {
       });
     }
     await this.mutate(async () => {
-      assertRevision(await this.load(), state.revision);
-      await this.write(selection, { version: 1, project: state.project, mode: state.mode, lines: choices });
+      const current = await this.load();
+      assertRevision(current, state.revision);
+      await this.write(selection, {
+        version: 1,
+        project: state.project,
+        mode: state.mode,
+        lines: [...current.choices.filter((c) => c.id !== id), ...choices]
+      });
     });
   }
   async keepAudition(state, input) {
@@ -577,7 +615,7 @@ var StudioProject = class _StudioProject {
 };
 
 // src/bridge.ts
-function invoke(env, command, args, input = {}) {
+function invoke(env, command, args, input = {}, signal) {
   return new Promise((resolve2, reject) => {
     const child = execFile(
       "aniwaffle",
@@ -585,7 +623,8 @@ function invoke(env, command, args, input = {}) {
       {
         cwd: homedir(),
         env: { ...env, PATH: (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter) },
-        timeout: command === "tts generate" || command === "voices preview-design" ? 18e4 : 3e4,
+        signal,
+        timeout: command === "login" ? 15 * 60 * 1e3 : command === "tts generate" || command === "voices preview-design" ? 18e4 : 3e4,
         maxBuffer: 8 * 1024 * 1024,
         windowsHide: true
       },
@@ -602,7 +641,7 @@ function invoke(env, command, args, input = {}) {
           return;
         }
         try {
-          const response = record(JSON.parse(stdout.trim() || stderr.trim()));
+          const response = record(JSON.parse(stdout.trim() || stderr.trim().split("\n").at(-1)));
           if (!err && response.ok === true) return resolve2(record(response.data));
           const code = typeof response.error?.code === "string" ? String(response.error.code) : "cli_failed";
           reject(
@@ -641,8 +680,8 @@ async function capabilities(env) {
   ]);
   return { offline: true, tts, voices, design: design2 };
 }
-async function connect(env, org, origin) {
-  const status = await invoke(env, "status", origin ? ["--origin", origin] : []);
+async function identity(env, org, origin, signal) {
+  const status = await invoke(env, "status", origin ? ["--origin", origin] : [], {}, signal);
   const apiOrigin = str(status.apiOrigin, "CLI API origin", 2048);
   const url = new URL(apiOrigin);
   check(
@@ -650,6 +689,9 @@ async function connect(env, org, origin) {
     "Invalid CLI origin."
   );
   const organizationId = org || env.WAFFLE_ORGANIZATION_ID || status.selectedOrganizationId;
+  return { apiOrigin, organizationId };
+}
+async function workspaceApi(env, apiOrigin, organizationId) {
   check(
     typeof organizationId === "string" && organizationId.trim(),
     "Select a workspace with aniwaffle organizations use or --org ID."
@@ -666,6 +708,127 @@ async function connect(env, org, origin) {
     }
   };
 }
+async function connect(env, org, origin) {
+  const { apiOrigin, organizationId } = await identity(env, org, origin);
+  return workspaceApi(env, apiOrigin, organizationId);
+}
+function studioEnv(env, config) {
+  return { ...env, PATH: [env.PATH, join2(config, "cli", "node_modules", ".bin")].filter(Boolean).join(delimiter) };
+}
+var StudioAccount = class {
+  api;
+  pending;
+  options;
+  available;
+  version = 0;
+  constructor(options, api) {
+    this.options = options;
+    this.api = api;
+  }
+  get prompt() {
+    return !this.options.offline && !this.api;
+  }
+  cancel() {
+    this.pending?.abort();
+  }
+  invalidate() {
+    this.api = void 0;
+    this.version++;
+  }
+  async inspect(signal, selected) {
+    if (!this.api) {
+      const { env, org, origin } = this.options;
+      if (selected)
+        check(
+          this.available?.workspaces.some((o) => o.id === selected),
+          "Choose an available workspace."
+        );
+      const { apiOrigin, organizationId } = await identity(env, org, origin, signal);
+      signal.throwIfAborted();
+      if (!organizationId || selected) {
+        const data = await invoke(env, "organizations list", ["--origin", apiOrigin], {}, signal);
+        signal.throwIfAborted();
+        const workspaces = Array.isArray(data.organizations) ? data.organizations.map((value) => {
+          const o = record(value);
+          const id = str(o.id, "workspace", 256);
+          return { id, name: str(o.name, "name", 256, true) || id };
+        }) : [];
+        if (!selected) {
+          this.available = { state: "workspace", origin: apiOrigin, workspaces };
+          return this.available;
+        }
+        check(this.available?.origin === apiOrigin && workspaces.some((o) => o.id === selected), "Workspace changed.");
+      }
+      const api = await workspaceApi(env, apiOrigin, selected || organizationId);
+      signal.throwIfAborted();
+      this.api = api;
+      this.version++;
+      this.available = void 0;
+    }
+    return { state: "ready", origin: this.api.apiOrigin, workspace: this.api.organizationId };
+  }
+  async probe(signal, selected) {
+    try {
+      return await this.inspect(signal, selected);
+    } catch (error) {
+      if (error instanceof StudioError) {
+        if (error.code === "cli_missing") return { state: "missing" };
+        if (error.code === "unauthorized" || error.code === "not_logged_in") return { state: "signedOut" };
+        if (error.code === "invalid_login") return { state: "invalidLogin" };
+      }
+      if (error instanceof Error && error.message.includes("needs tts generate")) return { state: "unsupported" };
+      return { state: "error" };
+    }
+  }
+  async request(action2 = "check", workspace) {
+    check(["check", "login", "install", "choose"].includes(String(action2)), "Unknown account action.");
+    check(!this.pending, "Account operation already in progress.");
+    const op = this.pending = new AbortController();
+    const { env, config, origin } = this.options;
+    try {
+      if (action2 === "choose") return await this.probe(op.signal, str(workspace, "workspace id", 256));
+      let result = await this.probe(op.signal);
+      op.signal.throwIfAborted();
+      if (action2 === "install" && result.state === "missing") {
+        const dir = join2(config, "cli");
+        await mkdir2(dir, { recursive: true, mode: 448 });
+        await promisify(execFile)(
+          "npm",
+          [
+            "install",
+            "--prefix",
+            dir,
+            "--no-save",
+            "--ignore-scripts",
+            "--no-package-lock",
+            "--no-fund",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+            "@aniwaffle/cli@latest"
+          ],
+          {
+            cwd: dir,
+            env: { ...env, PATH: (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter) },
+            timeout: 12e4,
+            signal: op.signal
+          }
+        );
+        result = await this.probe(op.signal);
+      }
+      op.signal.throwIfAborted();
+      if ((action2 === "login" || action2 === "install") && (result.state === "signedOut" || result.state === "invalidLogin")) {
+        await invoke(env, "login", origin ? ["--origin", origin] : [], {}, op.signal);
+        return await this.probe(op.signal);
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof StudioError && error.code === "already_logged_in") return { state: "invalidLogin" };
+      return { state: "error" };
+    } finally {
+      this.pending = void 0;
+    }
+  }
+};
 
 // src/handoff.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -684,7 +847,7 @@ async function loadGame(store) {
   return html2;
 }
 async function verified(store, revision2, embed = false) {
-  const state = await store.load();
+  const state = dialogueOnly(await store.load());
   assertRevision(state, revision2);
   check(state.choices.length, "Select a take first.");
   const lines = new Map(state.lines.map((l) => [l.id, l]));
@@ -748,7 +911,7 @@ async function waitForAgent(store, timeout = 0) {
   do {
     const data = await store.read(ticket);
     if (data && !data.message) {
-      const state = await store.load();
+      const state = dialogueOnly(await store.load());
       const request = await currentRequest(store, state.revision);
       if (request && !request.message) {
         const { choices } = await verified(store, state.revision);
@@ -775,8 +938,8 @@ async function reply(store, body2) {
 
 // src/commands.ts
 import { fork } from "node:child_process";
-import { readFile as readFile7, mkdir as mkdir2, writeFile as writeFile5, rm as rm4 } from "node:fs/promises";
-import { dirname, join as join3 } from "node:path";
+import { readFile as readFile7, mkdir as mkdir3, writeFile as writeFile5, rm as rm4 } from "node:fs/promises";
+import { dirname, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/discovery.ts
@@ -804,7 +967,7 @@ async function discover(store) {
     project: basename2(store.root),
     engines: found,
     scripts: inventory((p) => script.test(p)),
-    audio: inventory(contentType),
+    audio: inventory((path) => contentType(path) && likelyDialogue(path)),
     visuals: inventory(visualType),
     archives: inventory((p) => /\.(rpa|pck|pak|bin|bundle|bank|assets|bnk|zip|asar)$/i.test(p)),
     readers: [
@@ -922,6 +1085,16 @@ async function mapScript(store, body2) {
   for (const [i, row] of data.entries()) {
     const source = file + "#" + (i + 1);
     const get = (name) => lookup(row, str(custom[name] ?? name, name, 256, true));
+    const type = lookup(row, "type");
+    const category = get("kind");
+    const rawKind = (typeof category === "string" ? category.trim() : category) || (typeof type === "string" && /^(?:sfx|sound|effects?|sound[ _-]?effects?|music|bgm|bgs|fx|se|ambient|ambience|unknown|ui|menu)$/i.test(
+      type.trim()
+    ) ? type : void 0);
+    const kind = typeof rawKind === "string" ? rawKind.trim().toLowerCase() : rawKind;
+    if (kind && !["voice", "dialogue", "dialog", "speech", "vo", "narration"].includes(String(kind)) || !kind && isOtherAudio(get("path"))) {
+      warnings.push(source + " · skipped " + (kind || "non-dialogue audio"));
+      continue;
+    }
     const value = get("text"), key = get("id");
     check(
       typeof key !== "number" || Number.isSafeInteger(key),
@@ -940,19 +1113,15 @@ async function mapScript(store, body2) {
       source: get("source") ?? source,
       role: get("role") ?? void 0,
       scene: get("scene") ?? void 0,
-      kind: get("kind") || "voice",
+      kind: "voice",
       voiceId: get("voiceId") ?? void 0,
       path: take || null,
       visual: typeof visual2 === "string" && visual2 ? { path: visual2, kind: visualType(visual2)?.startsWith("video/") ? "animation" : "frame" } : visual2 || void 0
     };
-    if (!candidate.path && ["sfx", "music", "unknown"].includes(String(candidate.kind))) {
-      warnings.push(source + " · skipped " + candidate.kind + " without audio");
-      continue;
-    }
     const line = parseLine(candidate);
     check(!seen.has(line.id), "Duplicate cue id: " + line.id);
     seen.add(line.id);
-    for (const [kind, path] of [
+    for (const [kind2, path] of [
       ["audio", line.path],
       ["visual", line.visual?.path]
     ]) {
@@ -962,14 +1131,12 @@ async function mapScript(store, body2) {
         return null;
       });
       if (!info || !info.size) {
-        warnings.push(
-          source + (kind === "audio" && line.kind !== "voice" ? " · skipped " + line.kind + " · missing " : " · missing ") + kind + " " + path
-        );
-        if (kind === "audio") line.path = null;
+        warnings.push(source + " · missing " + kind2 + " " + path);
+        if (kind2 === "audio") line.path = null;
         else delete line.visual;
       }
     }
-    if (line.path || line.kind === "voice") lines.push(line);
+    lines.push(line);
   }
   return { plan: { version: 1, project: basename2(store.root), mode: body2.mode ?? "files", lines }, warnings };
 }
@@ -1192,13 +1359,14 @@ function referenceGuard(project) {
     );
   };
 }
-function plan(project) {
-  const guard = referenceGuard(project);
+function plan(full) {
+  const guard = referenceGuard(full);
+  const project = dialogueOnly(full);
   const byId = new Map(project.lines.map((l) => [l.id, l]));
   check(project.choices.length, "Choose at least one take first.");
   check(
     project.mode === "files",
-    "Packed project. Ask the current coding agent to apply .aniwaffle/selection.json with the project adapter."
+    "Packed project. Ask the current coding agent to apply verified dialogue choices with the project adapter."
   );
   return project.choices.map((choice) => {
     check(
@@ -1298,7 +1466,7 @@ async function changeFiles(store, undo, confirm) {
 // src/server.ts
 import { randomBytes } from "node:crypto";
 import { readFile as readFile6, rename as rename2, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 import { createServer } from "node:http";
 
 // src/theme.ts
@@ -1434,19 +1602,19 @@ function send(res, status, data, type = "application/json") {
 }
 var html = (theme) => '<!doctype html><html data-view="file" data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
 async function readTheme(config) {
-  const saved = config && await readFile6(join2(config, "theme"), "utf8").catch(() => null);
+  const saved = config && await readFile6(join3(config, "theme"), "utf8").catch(() => null);
   return isTheme(saved) ? saved : "system";
 }
 async function saveTheme(config, theme) {
-  const tmp = join2(config, "theme." + randomBytes(12).toString("hex"));
+  const tmp = join3(config, "theme." + randomBytes(12).toString("hex"));
   await writeFile4(tmp, theme, { mode: 384, flag: "wx" });
   try {
-    await rename2(tmp, join2(config, "theme"));
+    await rename2(tmp, join3(config, "theme"));
   } finally {
     await rm3(tmp, { force: true });
   }
 }
-async function serveStudio(store, api, config, enablePlaytest = false) {
+async function serveStudio(store, initialApi, config, enablePlaytest = false, account) {
   const game = enablePlaytest ? await loadGame(store) : null;
   let pending;
   const clear = () => {
@@ -1456,12 +1624,12 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
   const token = randomBytes(32).toString("hex");
   let busy = false;
   let origin = "";
-  let project = await store.load();
+  let project = dialogueOnly(await store.load());
   let signatures = "";
   const refresh = async (force = false) => {
     const next = await store.signature();
     if (force || signatures !== next) {
-      project = await store.load();
+      project = dialogueOnly(await store.load());
       signatures = next;
     }
     return project;
@@ -1500,9 +1668,12 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
     const type = req.headers["content-type"] ?? "";
     if (req.method === "POST" && (req.headers.origin !== origin || !(upload ? type.startsWith("multipart/form-data;") : type === "application/json")))
       return send(res, 403, { error: "Expected a same-origin request." });
+    const api = account ? account.api : initialApi;
     if (req.method === "GET" && path === "/api/session")
       return send(res, 200, {
         pid: process.pid,
+        accountSetup: true,
+        promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,
         workspace: api?.organizationId
@@ -1516,6 +1687,7 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
     if (req.method === "POST" && path === "/api/stop") {
       if (busy) return send(res, 409, { error: "Studio is busy." });
       send(res, 200, { stopped: true });
+      account?.cancel();
       stop();
       return;
     }
@@ -1524,9 +1696,12 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
       if (req.method === "GET" && path === "/api/handoff")
         return send(res, 200, await currentRequest(store, state.revision));
       if (req.method === "GET" && path === "/api/state") {
-        if (url.searchParams.get("revision") === state.revision) return send(res, 204, null);
+        if (url.searchParams.get("revision") === state.revision && Number(url.searchParams.get("connection")) === (account?.version ?? 0))
+          return send(res, 204, null);
         return send(res, 200, {
           ...state,
+          connection: account?.version ?? 0,
+          promptLogin: account?.prompt ?? false,
           playtest: !!game,
           designSupported: api?.designSupported ?? false,
           origin: api?.apiOrigin ?? null,
@@ -1555,12 +1730,29 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
     }
     if (req.method !== "POST") return send(res, 404, { error: "Unknown route." });
     const data = await body(req, upload);
+    if (path === "/api/account" && account) {
+      const cancel = () => {
+        if (!res.writableEnded) account.cancel();
+      };
+      res.once("close", cancel);
+      try {
+        return send(res, 200, await account.request(data.action, data.workspace));
+      } finally {
+        res.off("close", cancel);
+      }
+    }
+    if (path === "/api/voices" && api) return send(res, 200, await catalog(api));
     if (busy) return send(res, 409, { error: "Wait for the active operation." });
     busy = true;
     try {
       const state = await refresh();
       if (data.revision !== state.revision)
         return send(res, 409, { error: "Project changed. Refresh before continuing." });
+      if (path === "/api/script" || path === "/api/override")
+        check(
+          state.lines.some((l) => l.id === data.id),
+          "Unknown dialogue line."
+        );
       if (path === "/api/handoff") return send(res, 200, await requestAgent(store, state.revision, data.action));
       if (path === "/api/playtest") {
         check(game, "No playtest prepared. Ask the agent for a game copy.");
@@ -1597,8 +1789,7 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
         );
         return send(res, 200, { saved: true });
       }
-      if (!api) return send(res, 403, { error: "Offline. Sign in with aniwaffle login and restart Studio." });
-      if (path === "/api/voices") return send(res, 200, await catalog(api));
+      if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to connect this project." });
       if (path === "/api/generate") return send(res, 200, await generate(api, store, state, data));
       if (path === "/api/design") return send(res, 200, await design(api, str(data.action, "action", 40), data));
       return send(res, 404, { error: "Unknown route." });
@@ -1609,6 +1800,7 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
   const server = createServer((req, res) => {
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy();
+      if (error instanceof StudioError && error.code === "unauthorized") account?.invalidate();
       const status = error instanceof StudioError ? error.status : 400;
       send(res, status && status >= 400 && status < 600 ? status : 500, {
         error: error instanceof Error ? error.message : "Studio failed."
@@ -1616,6 +1808,7 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
     });
   });
   server.once("close", clear);
+  server.once("close", () => account?.cancel());
   await new Promise((ok, fail) => {
     server.once("error", fail);
     server.listen(0, "127.0.0.1", ok);
@@ -1623,7 +1816,14 @@ async function serveStudio(store, api, config, enablePlaytest = false) {
   const address = server.address();
   check(address && typeof address !== "string", "Cannot start Studio.");
   origin = "http://127.0.0.1:" + address.port;
-  return { url: origin + "/#" + token, stopped, close: () => new Promise((done) => server.close(() => done())) };
+  return {
+    url: origin + "/#" + token,
+    stopped,
+    close: () => new Promise((done) => {
+      account?.cancel();
+      server.close(() => done());
+    })
+  };
 }
 
 // src/commands.ts
@@ -1638,6 +1838,7 @@ var inputs = {
   start: [],
   status: [],
   stop: [],
+  account: [],
   scan: [],
   check: [],
   init: ["version", "mode", "project", "cast", "lines"],
@@ -1674,7 +1875,8 @@ async function session(file, stop = false) {
   };
 }
 async function background(root, options) {
-  const { api } = options;
+  const { api, account } = options;
+  const origin = api?.apiOrigin || account.origin, org = api?.organizationId || account.org;
   const args = [
     "serve",
     "--dir",
@@ -1682,8 +1884,9 @@ async function background(root, options) {
     "--json",
     "--no-open",
     ...options.playtest ? ["--playtest"] : [],
-    ...api ? ["--online", "--origin", api.apiOrigin] : ["--offline"],
-    ...api?.organizationId ? ["--org", api.organizationId] : []
+    ...api ? ["--online"] : account.offline ? ["--offline"] : [],
+    ...origin ? ["--origin", origin] : [],
+    ...org ? ["--org", org] : []
   ];
   const child = fork(fileURLToPath(import.meta.url), args, {
     env: options.env,
@@ -1719,7 +1922,7 @@ async function run(command, body2, opts) {
     "Unknown input for " + command
   );
   const store = await StudioProject.open(opts.dir);
-  const file = join3(opts.config, sha(store.root) + ".session");
+  const file = join4(opts.config, sha(store.root) + ".session");
   if (command === "status" || command === "stop") {
     const active = await session(file, command === "stop");
     return command === "stop" ? { stopped: !!active } : active ? { running: true, ...active } : { running: false };
@@ -1728,7 +1931,11 @@ async function run(command, body2, opts) {
     const existing = await session(file);
     if (existing) {
       check(
-        !!existing.playtest === !!opts.playtest && existing.origin === (opts.api?.apiOrigin ?? null) && existing.workspace === opts.api?.organizationId,
+        existing.accountSetup,
+        "A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again."
+      );
+      check(
+        !!existing.playtest === !!opts.playtest && (existing.origin ? !opts.account.offline : !!existing.promptLogin !== !!opts.account.offline) && (!opts.api || existing.origin === opts.api.apiOrigin && existing.workspace === opts.api.organizationId) && (!opts.account.org || existing.workspace === opts.account.org) && (!opts.account.origin || existing.origin === opts.account.origin),
         "Studio is already open with different connection settings. Run studio.mjs stop before switching."
       );
       opts.open?.(existing.url);
@@ -1741,7 +1948,13 @@ async function run(command, body2, opts) {
       opts.open?.(active.url);
       return { ...active, running: true, reused: false };
     }
-    const server = await serveStudio(store, opts.api, opts.config, opts.playtest);
+    const server = await serveStudio(
+      store,
+      opts.api,
+      opts.config,
+      opts.playtest,
+      new StudioAccount(opts.account, opts.api)
+    );
     let stop;
     const signal = new Promise((done) => {
       stop = done;
@@ -1749,7 +1962,7 @@ async function run(command, body2, opts) {
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
     try {
-      await mkdir2(dirname(file), { mode: 448, recursive: true });
+      await mkdir3(dirname(file), { mode: 448, recursive: true });
       await rm4(file, { force: true });
       await writeFile5(file, server.url, { mode: 384, flag: "wx" });
       const data = { url: server.url, pid: process.pid };
@@ -1780,7 +1993,7 @@ async function run(command, body2, opts) {
   if (command === "map") return mapScript(store, body2);
   if (command === "renpy") return renpy(store);
   if (command === "scan") return store.inventory();
-  const state = await store.load();
+  const state = dialogueOnly(await store.load());
   if (command === "keep") return store.keepAudition(state, body2);
   if (command === "batch") {
     const role = str(body2.role, "role", 256).trim();
@@ -1813,7 +2026,7 @@ async function run(command, body2, opts) {
   assertRevision(state, body2.revision);
   if (command === "choose") {
     await store.select(state, str(body2.id, "id", 1024), body2.take === null ? null : str(body2.take, "take", 1024));
-    const latest = await store.load();
+    const latest = dialogueOnly(await store.load());
     return { revision: latest.revision, choices: latest.choices };
   }
   check(command === "generate" && opts.api, "Run aniwaffle login to generate speech.");
@@ -1838,16 +2051,17 @@ var usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
-serve       Serve in the foreground. Both modes default to offline. Use --online for synthesis.
+serve       Serve in the foreground. Sign in on first open. Use --offline to skip, --online to require a ready CLI.
             Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
 wait        Read a local preview request and verified choices. Optional -f timeout=30
 reply       Answer the current request with id, revision and message
 status      Get the current local session
 stop        Close the session for this project
+account     Check sign-in and workspace without starting a login or returning credentials
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
-discover    Detect engine clues and sample audio, visuals, scripts and archives
+discover    Detect engine clues and sample dialogue assets, visuals, scripts and archives
 map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
-scan        Inventory loose audio without writing a manifest
+scan        Find likely dialogue clips without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate the project, recordings and scene files
@@ -1923,18 +2137,26 @@ async function runCli({
         body2[key] = value;
       }
     }
+    const config = join5(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio");
+    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin, offline: v.offline };
+    if (cmd === "account") {
+      check(!v.offline, "Account checks require a connection.");
+      result(await new StudioAccount(options).request());
+      return 0;
+    }
     if (cmd === "doctor") {
-      result(await capabilities(env));
+      result(await capabilities(options.env));
       return 0;
     }
     if (cmd === "generate") check(body2.confirm === true, "Generation can use credits. Confirm first.");
-    const api = v.online || cmd === "generate" ? await connect(env, v.org, v.origin) : void 0;
+    const api = v.online || cmd === "generate" ? await connect(options.env, v.org, v.origin) : void 0;
     result(
       await runStudio(cmd, body2, {
         dir: v.dir,
         playtest: v.playtest,
         env,
-        config: join4(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio"),
+        config,
+        account: options,
         api,
         json,
         open: v["no-open"] ? void 0 : openUrl,

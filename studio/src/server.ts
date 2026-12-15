@@ -1,3 +1,5 @@
+import { dialogueOnly } from './dialogue'
+import type { StudioAccount } from './bridge'
 import { loadGame, playtest, currentRequest, requestAgent } from './handoff'
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -67,7 +69,13 @@ async function saveTheme(config: string, theme: Theme) {
   }
 }
 
-export async function serveStudio(store: StudioProject, api?: StudioApi, config?: string, enablePlaytest = false) {
+export async function serveStudio(
+  store: StudioProject,
+  initialApi?: StudioApi,
+  config?: string,
+  enablePlaytest = false,
+  account?: StudioAccount,
+) {
   const game = enablePlaytest ? await loadGame(store) : null
   let pending: { path: string; html: string; timer: NodeJS.Timeout } | undefined
   const clear = () => {
@@ -78,12 +86,12 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
   let busy = false
   let origin = ''
   // Only poll small control files. Rescanning a large asset tree requires an explicit refresh.
-  let project = await store.load()
+  let project = dialogueOnly(await store.load())
   let signatures = ''
   const refresh = async (force = false) => {
     const next = await store.signature()
     if (force || signatures !== next) {
-      project = await store.load()
+      project = dialogueOnly(await store.load())
       signatures = next
     }
     return project
@@ -130,9 +138,12 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
         !(upload ? type.startsWith('multipart/form-data;') : type === 'application/json'))
     )
       return send(res, 403, { error: 'Expected a same-origin request.' })
+    const api = account ? account.api : initialApi
     if (req.method === 'GET' && path === '/api/session')
       return send(res, 200, {
         pid: process.pid,
+        accountSetup: true,
+        promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,
         workspace: api?.organizationId,
@@ -146,6 +157,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
     if (req.method === 'POST' && path === '/api/stop') {
       if (busy) return send(res, 409, { error: 'Studio is busy.' })
       send(res, 200, { stopped: true })
+      account?.cancel()
       stop()
       return
     }
@@ -154,9 +166,15 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       if (req.method === 'GET' && path === '/api/handoff')
         return send(res, 200, await currentRequest(store, state.revision))
       if (req.method === 'GET' && path === '/api/state') {
-        if (url.searchParams.get('revision') === state.revision) return send(res, 204, null)
+        if (
+          url.searchParams.get('revision') === state.revision &&
+          Number(url.searchParams.get('connection')) === (account?.version ?? 0)
+        )
+          return send(res, 204, null)
         return send(res, 200, {
           ...state,
+          connection: account?.version ?? 0,
+          promptLogin: account?.prompt ?? false,
           playtest: !!game,
           designSupported: api?.designSupported ?? false,
           origin: api?.apiOrigin ?? null,
@@ -185,6 +203,19 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
     }
     if (req.method !== 'POST') return send(res, 404, { error: 'Unknown route.' })
     const data = await body(req, upload)
+    if (path === '/api/account' && account) {
+      const cancel = () => {
+        if (!res.writableEnded) account.cancel()
+      }
+      res.once('close', cancel)
+      try {
+        return send(res, 200, await account.request(data.action, data.workspace))
+      } finally {
+        res.off('close', cancel)
+      }
+    }
+    // Reading the catalog on first connection must not block script or take edits.
+    if (path === '/api/voices' && api) return send(res, 200, await catalog(api))
     if (busy) return send(res, 409, { error: 'Wait for the active operation.' })
     busy = true
     try {
@@ -192,6 +223,11 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       const state = await refresh()
       if (data.revision !== state.revision)
         return send(res, 409, { error: 'Project changed. Refresh before continuing.' })
+      if (path === '/api/script' || path === '/api/override')
+        check(
+          state.lines.some((l) => l.id === data.id),
+          'Unknown dialogue line.',
+        )
       if (path === '/api/handoff') return send(res, 200, await requestAgent(store, state.revision, data.action))
       if (path === '/api/playtest') {
         check(game, 'No playtest prepared. Ask the agent for a game copy.')
@@ -231,8 +267,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
         )
         return send(res, 200, { saved: true })
       }
-      if (!api) return send(res, 403, { error: 'Offline. Sign in with aniwaffle login and restart Studio.' })
-      if (path === '/api/voices') return send(res, 200, await catalog(api))
+      if (!api) return send(res, 403, { error: 'Sign in to Aniwaffle to connect this project.' })
       if (path === '/api/generate') return send(res, 200, await generate(api, store, state, data))
       if (path === '/api/design') return send(res, 200, await design(api, str(data.action, 'action', 40), data))
       return send(res, 404, { error: 'Unknown route.' })
@@ -243,6 +278,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
   const server = createServer((req, res) => {
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy()
+      if (error instanceof StudioError && error.code === 'unauthorized') account?.invalidate()
       const status = error instanceof StudioError ? error.status : 400
       send(res, status && status >= 400 && status < 600 ? status : 500, {
         error: error instanceof Error ? error.message : 'Studio failed.',
@@ -250,6 +286,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
     })
   })
   server.once('close', clear)
+  server.once('close', () => account?.cancel())
   await new Promise<void>((ok, fail) => {
     server.once('error', fail)
     server.listen(0, '127.0.0.1', ok)
@@ -257,5 +294,13 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
   const address = server.address()
   check(address && typeof address !== 'string', 'Cannot start Studio.')
   origin = 'http://127.0.0.1:' + address.port
-  return { url: origin + '/#' + token, stopped, close: () => new Promise<void>((done) => server.close(() => done())) }
+  return {
+    url: origin + '/#' + token,
+    stopped,
+    close: () =>
+      new Promise<void>((done) => {
+        account?.cancel()
+        server.close(() => done())
+      }),
+  }
 }

@@ -2301,3 +2301,183 @@ dialog .clip {
     margin-left: auto;
   }
 }
+.loginEntry {
+  color: var(--blue);
+  border-color: var(--edge);
+  padding: 0 12px;
+  height: 34px;
+}
+.account {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  padding: 8px 10px 0;
+  gap: 16px;
+}
+.accountBrand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--blue);
+  font-weight: 740;
+}
+.accountBrand img {
+  height: 32px;
+  width: 32px;
+}
+.accountBrand span {
+  font-weight: 570;
+  color: var(--ink);
+}
+.account h2 {
+  font-size: 23px;
+  letter-spacing: -0.5px;
+}
+.account .primary {
+  min-height: 44px;
+  align-self: stretch;
+}
+.account .installNote {
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--wash);
+}
+.localChoice {
+  border-top: 1px solid var(--stroke);
+  padding: 16px 0 6px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+}
+.localChoice button {
+  color: var(--dim);
+}
+.accountPending {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.workspaces {
+  display: grid;
+  gap: 8px;
+  max-height: 248px;
+  overflow-y: auto;
+}
+.workspaceChoice {
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+}
+.workspaceChoice small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.workspaceChoice:hover {
+  color: var(--blue);
+}
+.offline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 12px;
+}
+@media (max-width: 1120px) {
+  header:has(.loginEntry) .brand b {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  header .loginEntry svg,
+  header:has(.loginEntry) .brand strong {
+    display: none;
+  }
+  .loginEntry {
+    height: 29px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 770px) {
+  header:has(.loginEntry) .brand b,
+  header:has(.loginEntry) .gameBtn svg {
+    display: none !important;
+  }
+}
+@media (max-width: 400px) {
+  header:has(.loginEntry) .themes {
+    gap: 0;
+  }
+  header:has(.loginEntry) .themes button {
+    width: 19px;
+  }
+  header:has(.loginEntry) .tools {
+    gap: 4px;
+  }
+}
+.screen {
+  grid-template-columns: minmax(0, 1fr);
+}
+.screen video,
+.screen > img {
+  cursor: pointer;
+}
+.sceneBar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  background: #111a31;
+  color: #fff;
+  padding: 6px 10px;
+  gap: 10px;
+  min-width: 0;
+}
+.sceneBar button {
+  color: white;
+  font-size: 12px;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  flex: none;
+}
+.sceneBar button:hover {
+  background: #314267;
+}
+.sceneBar .scenePlay {
+  background: #243859;
+}
+.sceneBar .scenePlay[aria-pressed='true'] {
+  background: #305fe7;
+}
+.sceneBar span {
+  font-size: 12px;
+  color: #c6d6f7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.sceneBar svg {
+  stroke-width: 2;
+}
+.sceneBar .sceneReplay {
+  padding: 6px;
+}
+.screen:fullscreen {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+@media (max-width: 480px) {
+  .sceneBar {
+    gap: 6px;
+    padding: 5px 8px;
+  }
+  .sceneBar button {
+    font-size: 11px;
+  }
+}

@@ -52,7 +52,13 @@ export interface Project {
   audioRevision: string
   revision: string
 }
+export type AccountStatus =
+  | { state: 'missing' | 'signedOut' | 'unsupported' | 'error' | 'invalidLogin' }
+  | { state: 'workspace'; origin: string; workspaces: { id: string; name: string }[] }
+  | { state: 'ready'; origin: string; workspace: string }
 export interface StudioState extends Project {
+  promptLogin?: boolean
+  connection?: number
   origin: string | null
   workspace?: string
   designSupported?: boolean

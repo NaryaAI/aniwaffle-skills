@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { capabilities, connect } from './bridge'
+import { capabilities, connect, studioEnv, StudioAccount } from './bridge'
 import { runStudio, studioCommands } from './commands'
 import { StudioError } from './error'
 import { check, record } from './project'
@@ -13,16 +13,17 @@ const usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
-serve       Serve in the foreground. Both modes default to offline. Use --online for synthesis.
+serve       Serve in the foreground. Sign in on first open. Use --offline to skip, --online to require a ready CLI.
             Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
 wait        Read a local preview request and verified choices. Optional -f timeout=30
 reply       Answer the current request with id, revision and message
 status      Get the current local session
 stop        Close the session for this project
+account     Check sign-in and workspace without starting a login or returning credentials
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
-discover    Detect engine clues and sample audio, visuals, scripts and archives
+discover    Detect engine clues and sample dialogue assets, visuals, scripts and archives
 map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
-scan        Inventory loose audio without writing a manifest
+scan        Find likely dialogue clips without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate the project, recordings and scene files
@@ -111,18 +112,26 @@ export async function runCli({
         body[key] = value
       }
     }
+    const config = join(env.HOME || env.USERPROFILE || homedir(), '.aniwaffle-voice-studio')
+    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin, offline: v.offline }
+    if (cmd === 'account') {
+      check(!v.offline, 'Account checks require a connection.')
+      result(await new StudioAccount(options).request())
+      return 0
+    }
     if (cmd === 'doctor') {
-      result(await capabilities(env))
+      result(await capabilities(options.env))
       return 0
     }
     if (cmd === 'generate') check(body.confirm === true, 'Generation can use credits. Confirm first.')
-    const api = v.online || cmd === 'generate' ? await connect(env, v.org, v.origin) : undefined
+    const api = v.online || cmd === 'generate' ? await connect(options.env, v.org, v.origin) : undefined
     result(
       await runStudio(cmd, body, {
         dir: v.dir,
         playtest: v.playtest,
         env,
-        config: join(env.HOME || env.USERPROFILE || homedir(), '.aniwaffle-voice-studio'),
+        config,
+        account: options,
         api,
         json,
         open: v['no-open'] ? undefined : openUrl,
