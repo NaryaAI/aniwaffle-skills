@@ -68,43 +68,7 @@ interface Props {
   auto?: string
 }
 
-export function VoiceInput({
-  t,
-  apply,
-  busy,
-  label,
-}: {
-  t: Translate
-  apply: (id: string) => void
-  busy: boolean
-  label?: string
-}) {
-  const [raw, change] = useState('')
-  return (
-    <form
-      className="voiceInput"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (raw.trim()) apply(raw.trim())
-      }}
-    >
-      <input
-        id="voice-id"
-        maxLength={256}
-        placeholder={t('voiceId')}
-        aria-label={t('voiceId')}
-        value={raw}
-        disabled={busy}
-        onChange={(e) => change(e.target.value)}
-      />
-      <button className="outline" disabled={busy || !raw.trim()}>
-        {label ?? t('applyId')}
-      </button>
-    </form>
-  )
-}
-
-// A paid preview can outlive the design dialog. Keep drafts and earlier
+// A paid preview can outlive a design session. Keep drafts and earlier
 // readings accessible even when they do not match a current candidate.
 function AuditionHistory({ line, t, keep, busy, dirty }: Pick<Props, 'line' | 't' | 'keep' | 'busy' | 'dirty'>) {
   const [open, toggle] = useState(false)
@@ -201,7 +165,7 @@ export function Casting({
   const labelCount = new Map<string, number>()
   for (const v of voices) labelCount.set(v.label, (labelCount.get(v.label) ?? 0) + 1)
   const current = member?.voiceId ? byId.get(member.voiceId) : undefined
-  const canCompare = voices.filter((v) => !v.id.startsWith('local:') || auditionFor(line, v.id)).length >= 3
+  const canCompare = voices.filter((v) => v.source || auditionFor(line, v.id)).length >= 3
   const search = query.toLowerCase().trim()
   const matches = (v: Voice) => (!stars || favorites.has(v.id)) && (v.id + ' ' + v.label).toLowerCase().includes(search)
   const matching = (
@@ -322,15 +286,13 @@ export function Casting({
           {visible.map((v, i) => {
             const sample = sampleOf(v)
             const assigned = current === v
-            const local = v.id.startsWith('local:')
-            const hint =
-              labelCount.get(v.label)! > 1
-                ? v.id
-                : !assigned && prior.has(v.id)
-                  ? t('usedBefore')
-                  : local
-                    ? t('localOnly')
-                    : ''
+            const local = !v.source
+            const hint = [
+              t(v.source ?? (sample ? 'archivedVoice' : 'unavailableVoice')),
+              labelCount.get(v.label)! > 1 ? v.id : !assigned && prior.has(v.id) ? t('usedBefore') : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
             const meta = (
               <div className="trackName" title={v.label}>
                 <b>{v.label}</b>
@@ -389,7 +351,7 @@ export function Casting({
                   <button
                     className="use assign"
                     aria-label={t('assign') + ' · ' + v.label}
-                    disabled={busy}
+                    disabled={busy || local}
                     onClick={() => {
                       stop()
                       assign(v)
@@ -414,23 +376,11 @@ export function Casting({
               {t('showMore')}
             </button>
           )}
-          <details className="manualVoice">
-            <summary>{t('advanced')}</summary>
-            <div className="row">
-              <label htmlFor="voice-id">{t('enterId')}</label>
-              {current && (
-                <button className="link" disabled={busy} onClick={() => assign(null)}>
-                  {t('clearVoice')}
-                </button>
-              )}
-            </div>
-            <VoiceInput
-              busy={busy}
-              t={t}
-              label={t('assign')}
-              apply={(id) => assign(byId.get(id) ?? { id, label: id })}
-            />
-          </details>
+          {current && (
+            <button className="link" disabled={busy} onClick={() => assign(null)}>
+              {t('clearVoice')}
+            </button>
+          )}
         </div>
         <div className="commit">
           <span className="muted">{t('keepOld')}</span>

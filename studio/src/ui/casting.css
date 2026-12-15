@@ -49,29 +49,6 @@
   font-weight: 620;
   border-radius: 9px;
 }
-.casting .manualVoice {
-  max-width: 100%;
-}
-.casting .manualVoice summary {
-  color: var(--dim);
-  cursor: pointer;
-  font-size: 12px;
-}
-.casting .manualVoice[open] {
-  flex-basis: 100%;
-}
-.casting .manualVoice[open] summary {
-  text-align: right;
-}
-.casting .manualVoice .voiceInput {
-  max-width: 440px;
-  margin-left: auto;
-}
-.casting .manualVoice .row {
-  max-width: 440px;
-  margin: 10px 0 0 auto;
-  font-size: 13px;
-}
 .casting .commit {
   position: sticky;
   bottom: 0;

@@ -1631,7 +1631,6 @@ html[data-view='inline'] .workspacePage {
 /* Shared controls and project state */
 .themes,
 .minorActions,
-.voiceInput,
 .row,
 .reviewActions,
 footer,
@@ -1745,8 +1744,7 @@ footer {
 .voiceControl,
 .record,
 .sceneName,
-.stage > *,
-.voiceInput input {
+.stage > * {
   min-width: 0;
 }
 .cue .dot {
@@ -1848,13 +1846,6 @@ footer {
   color: var(--dim);
   font-size: 12px;
 }
-.voiceInput {
-  margin: 8px 0;
-}
-.voiceInput input {
-  flex: 1;
-}
-.voiceInput input,
 .workspacePage input:not([type='range']),
 .workspacePage select,
 .workspacePage textarea {
@@ -2148,9 +2139,6 @@ footer {
   footer {
     font-size: 10px;
     padding: 8px 12px;
-  }
-  .voiceInput input {
-    width: 0;
   }
   .hero .heroName h1 {
     flex: initial;

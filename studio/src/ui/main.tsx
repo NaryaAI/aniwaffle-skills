@@ -269,6 +269,7 @@ function App() {
     }
     const control = new AbortController()
     setLoading(true)
+    setVoices([])
     setLoadFailed(false)
     setCanDesign(false)
     if (state.designSupported) {
@@ -306,8 +307,10 @@ function App() {
     for (const m of state?.cast ?? []) if (m.voiceId) all.set(m.voiceId, { id: m.voiceId, label: m.label || m.voiceId })
     for (const m of state?.cast ?? [])
       for (const v of [...(m.used ?? []), ...(m.favorites ?? [])]) if (!all.has(v.id)) all.set(v.id, v)
-    for (const v of voices) all.set(v.id, v)
-    return [...all.values()]
+    // Project history is useful for listening, but cannot grant access to a
+    // voice in this workspace. Keep it separate from the synthesis catalog.
+    for (const v of voices) all.delete(v.id)
+    return [...voices, ...all.values()]
   }, [state, voices])
   const uiLanguage = (
     <label className="locale" title={t('interfaceLanguage')}>
@@ -383,7 +386,7 @@ function App() {
       label: v?.label,
       preview: preview ? { id: line.id, path: preview.path } : undefined,
     })
-    if (v) setVoices((old) => [v, ...old.filter((item) => item.id !== v.id)])
+    if (preview && v) setVoices((old) => [v, ...old.filter((item) => item.id !== v.id)])
     await sync(true)
   }
   const override = async (id: string, expected = revision) => {
@@ -773,7 +776,7 @@ function App() {
                     )}
                   </div>
                 </details>
-                {home?.voiceId && pending.length > 0 && (
+                {home?.voiceId && voices.some((v) => v.id === home.voiceId) && pending.length > 0 && (
                   <button
                     className="link batch"
                     disabled={blocked}
@@ -1018,7 +1021,7 @@ function App() {
               await sync(true)
             }}
             onVoice={async (id, name, sample, expected) => {
-              const designed = { id, label: name }
+              const designed: Voice = { id, label: name, source: 'workspace' }
               await persistVoice(designed, sample, expected)
               setPage(undefined)
             }}

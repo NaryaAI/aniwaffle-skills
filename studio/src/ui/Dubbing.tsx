@@ -51,7 +51,7 @@ export function Dubbing({
   const [error, setError] = useState('')
   const submitted = useRef(false)
   const role = state.cast.find((m) => m.role === line.role.trim())
-  const available = catalog.filter((v) => !v.id.startsWith('local:'))
+  const available = catalog.filter((v) => !!v.source && !v.id.startsWith('local:'))
   const current = voice && available.find((v) => v.id === voice.id)
   const approval = JSON.stringify([state.connection, state.revision, line.id, text, current?.id, count])
   const confirming = review === approval
@@ -139,7 +139,7 @@ export function Dubbing({
       <div className="voiceSelector">
         <Icon name="sound" />
         <select
-          disabled={disabled || !available.length}
+          disabled={disabled || (!available.length && !line.voiceId)}
           value={line.voiceId || ''}
           id="lineVoice"
           onChange={(e) => {
@@ -149,7 +149,9 @@ export function Dubbing({
         >
           <option value="">
             {role?.voiceId
-              ? (role.label || role.voiceId) + ' · ' + t('roleDefault')
+              ? (role.label || role.voiceId) +
+                ' · ' +
+                t(!loading && !available.some((v) => v.id === role.voiceId) ? 'unavailableVoice' : 'roleDefault')
               : loading
                 ? t('loadingVoices')
                 : loadFailed
@@ -158,14 +160,26 @@ export function Dubbing({
                     ? t('selectVoice')
                     : t('noVoices')}
           </option>
-          {choices
-            .sort((a, b) => Number(names.has(b.id)) - Number(names.has(a.id)))
-            .map((v) => (
-              <option key={v.id} value={v.id}>
-                {names.has(v.id) ? '★ ' : ''}
-                {v.label}
-              </option>
-            ))}
+          {line.voiceId && !current && (
+            <option disabled value={line.voiceId}>
+              {loading ? t('loadingVoices') : t('unavailableVoice')}
+            </option>
+          )}
+          {(['builtin', 'workspace'] as const).map((source) => {
+            const group = choices
+              .filter((v) => v.source === source)
+              .sort((a, b) => Number(names.has(b.id)) - Number(names.has(a.id)))
+            return group.length ? (
+              <optgroup key={source} label={t(source)}>
+                {group.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {names.has(v.id) ? '★ ' : ''}
+                    {v.label}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null
+          })}
         </select>
         {available.length > 8 && (
           <button

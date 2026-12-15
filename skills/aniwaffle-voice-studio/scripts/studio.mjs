@@ -1116,7 +1116,14 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 async function catalog(api) {
   const result = record(await api.run("voices list", {}));
-  return list(result.voices, "voices").map(record).filter((v) => v.enabled !== false).map((v) => ({ id: str(v.id, "voice id", 256), label: str(v.label, "label", 256) }));
+  return list(result.voices, "voices").map(record).filter((v) => v.enabled !== false).map((v) => {
+    const preset = typeof v.isBuiltIn === "boolean" ? v.isBuiltIn : Array.isArray(v.variants) && v.variants.some((variant) => variant?.origin === "preset");
+    return {
+      id: str(v.id, "voice id", 256),
+      label: str(v.label, "label", 256),
+      source: preset ? "builtin" : "workspace"
+    };
+  });
 }
 async function design(api, action2, input) {
   if (!api.designSupported && action2 === "capabilities") return { available: false, languages: [] };

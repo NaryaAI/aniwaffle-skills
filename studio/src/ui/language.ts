@@ -1,6 +1,9 @@
 export const languages = ['en', 'ja', 'zh'] as const
 export type Language = (typeof languages)[number]
 const words = {
+  builtin: ['Aniwaffle built-in', 'Aniwaffle 標準', 'Aniwaffle 内置'],
+  archivedVoice: ['Recording only', '過去の録音のみ', '仅历史录音'],
+  unavailableVoice: ['Unavailable in this workspace', 'このワークスペースでは使用できません', '当前工作区不可用'],
   exportGame: ['Download playable copy', '試遊版を保存', '导出试玩版'],
   gameCopy: [
     'Play or download a copy with the selected voices. Original files stay unchanged.',
@@ -203,12 +206,6 @@ const words = {
   ],
   voiceOptions: ['Voice shortlist', '声の候補', '候选声线'],
   filterVoices: ['Find a voice', '声を検索', '搜索声线'],
-  enterId: ['Add by voice ID', 'IDで追加', '手动添加声线 ID'],
-  noSamples: [
-    'Load workspace voices, design one, or enter a voice ID.',
-    'ボイスを読み込むか、声のデザインまたは ID 入力で追加できます。',
-    '可以加载工作区声线、设计新声线，或手动输入声线 ID。',
-  ],
   castHelp: [
     'Ask your agent to identify the speakers to set a voice per character.',
     '台詞に役名を設定すると、役ごとに声を選べます。',
@@ -219,7 +216,6 @@ const words = {
   auditionLine: ['Audition line', '試聴する台詞', '试听台词'],
   sample: ['Audition', '試聴', '声线试听'],
   keepSample: ['Reuse audition', '試聴を使う', '加入配音版本'],
-  localOnly: ['Local sample', 'ローカル音声', '已有录音'],
   localHint: [
     'This voice has local recordings only. Use a workspace voice to synthesize.',
     'ローカル音声のみの声です。合成にはワークスペースのボイスを選択してください。',
@@ -307,7 +303,6 @@ const words = {
   ],
   lines: ['lines', '行', '句'],
   workspace: ['Workspace', 'ワークスペース', '工作区'],
-  applyId: ['Use ID', 'IDで設定', '使用此 ID'],
   playtest: ['Playtest', 'テストプレイ', '试玩这版'],
   askPlaytest: ['Request playtest', '試遊版を依頼', '请 Agent 准备试玩版'],
   askApply: ['Preview game changes', '反映内容を確認', '请 Agent 预览替换'],
@@ -358,11 +353,6 @@ const words = {
     'No voices found. Check the workspace.',
     'ボイスがありません。ワークスペースを確認してください。',
     '没有可用声线，请检查当前工作区。',
-  ],
-  voiceRequired: [
-    'Choose a voice or enter a voice ID.',
-    'ボイスを選択するか、ID を入力してください。',
-    '请加载并选择声线，或输入声线 ID。',
   ],
   missingMedia: [
     'Scene unavailable · Script context',
@@ -434,7 +424,6 @@ const words = {
     '项目台词已更新，保留了你的编辑。',
   ],
   otherText: ['This recording uses a different script', '収録時の台詞', '这段录音使用了其他台词'],
-  voiceId: ['Voice ID', 'ボイスID', '声线 ID'],
   voices: ['Load voices', 'ボイス一覧を取得', '刷新声线'],
   design: ['Voice Design', 'ボイスデザイン', '设计声线'],
   generate: ['Generate take', 'テイクを生成', '生成版本'],

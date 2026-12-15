@@ -36,7 +36,7 @@ export function VoiceComparison({
   const [query, search] = useState('')
   const { line, mode } = plan
 
-  const options = catalog.filter((v) => !!auditionFor(line, v.id) || !v.id.startsWith('local:'))
+  const options = catalog.filter((v) => !!auditionFor(line, v.id) || !!v.source)
   const [selected, set] = useState<Voice[]>([])
   const [running, run] = useState(false),
     [stopping, stop] = useState(false)
@@ -113,7 +113,7 @@ export function VoiceComparison({
                     onChange={() => set(on ? selected.filter((row) => row.id !== v.id) : [...selected, v])}
                   />
                   <span>
-                    <b>{v.label}</b>
+                    <b>{v.label}</b> · {t(v.source ?? 'archivedVoice')}
                   </span>
                   <small>{t(auditionFor(line, v.id) ? 'reuse' : 'newSample')}</small>
                 </label>

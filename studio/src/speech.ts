@@ -16,7 +16,19 @@ export async function catalog(api: StudioApi): Promise<Voice[]> {
   return list(result.voices, 'voices')
     .map(record)
     .filter((v) => v.enabled !== false)
-    .map((v) => ({ id: str(v.id, 'voice id', 256), label: str(v.label, 'label', 256) }))
+    .map((v) => {
+      // Same precedence as the Aniwaffle web voice picker. Older CLI
+      // versions expose preset variants without an explicit isBuiltIn.
+      const preset =
+        typeof v.isBuiltIn === 'boolean'
+          ? v.isBuiltIn
+          : Array.isArray(v.variants) && v.variants.some((variant) => variant?.origin === 'preset')
+      return {
+        id: str(v.id, 'voice id', 256),
+        label: str(v.label, 'label', 256),
+        source: preset ? 'builtin' : 'workspace',
+      }
+    })
 }
 
 export async function design(api: StudioApi, action: string, input: Input) {

@@ -89,6 +89,8 @@ export interface StudioState extends Project {
   demo?: boolean
 }
 export interface Voice {
+  // A source is assigned only by a connected catalog or a completed design.
+  source?: 'builtin' | 'workspace'
   id: string
   label: string
 }

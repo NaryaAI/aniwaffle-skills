@@ -367,7 +367,10 @@ describe('workspace boundary', () => {
         if (cmd === 'voices list')
           return {
             voices: [
-              { id: 'v', label: 'Mio', secret: token },
+              { id: 'v', label: 'Mio', secret: token, variants: [{ origin: 'preset' }] },
+              { id: 'a', label: 'Actor', isBuiltIn: false, variants: [{ origin: 'preset' }] },
+              { id: 'b', label: 'Second', isBuiltIn: true },
+              { id: 'c', label: 'Custom', variants: [{ origin: 'cloned' }] },
               { id: 'd', label: 'Disabled', enabled: false },
             ],
           }
@@ -389,7 +392,12 @@ describe('workspace boundary', () => {
       expect(await (await fetch(origin + '/api/state', { headers })).text()).not.toContain(token)
       expect((await post('generate', audio)).status).toBe(400)
       expect(calls).toEqual([])
-      expect(await (await post('voices', {})).json()).toEqual([{ id: 'v', label: 'Mio' }])
+      expect(await (await post('voices', {})).json()).toEqual([
+        { id: 'v', label: 'Mio', source: 'builtin' },
+        { id: 'a', label: 'Actor', source: 'workspace' },
+        { id: 'b', label: 'Second', source: 'builtin' },
+        { id: 'c', label: 'Custom', source: 'workspace' },
+      ])
       expect(await (await post('design', { action: 'capabilities' })).json()).toMatchObject({ available: true })
       expect(
         await (await post('design', { action: 'design', description: 'Clear', language: 'ja' })).json(),

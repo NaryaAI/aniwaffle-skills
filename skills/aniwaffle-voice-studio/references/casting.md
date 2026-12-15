@@ -11,6 +11,8 @@ Run commands in the game root or add `--dir "$GAME"`. Resolve `STUDIO` as descri
 
 ## Set or change a role
 
+The voice picker groups enabled Aniwaffle built-in voices and workspace voices. Project recordings remain playable when their voice is unavailable. Only voices returned by the active catalog or a completed design can synthesize new dialogue from the editor.
+
 1. Read `node "$STUDIO" list -f query=Mio --json`. Check the named role, current default, exceptions, audition text and `effectiveVoiceId`. Preserve approvals and recorded audio. When the creator wants to choose, open **Character voices** and let them switch sample lines and audition candidates there.
 2. To use an approved workspace voice, run `node "$STUDIO" cast --input '{"revision":"REV","role":"Mio","voiceId":"VOICE_ID","label":"Warm"}' --json`. Use JSON null for `voiceId` to clear the default. Neither operation generates audio.
 3. For a single exception use `node "$STUDIO" edit --input '{"revision":"REV","changes":[{"id":"intro","voiceId":"OTHER_ID"}]}' --json`. Set that field to the empty string to follow the role again. A changed role or script never replaces a chosen take.
