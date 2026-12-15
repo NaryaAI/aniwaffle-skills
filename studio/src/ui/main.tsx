@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Line, StudioState, Take, Voice } from '../types'
+import type { Handoff, Line, StudioState, Take, Voice } from '../types'
 import { post, request } from './api'
 import { Track } from './Track'
 import { Design } from './Design'
 import { languages, translate, type Language } from './language'
 import { Scene } from './Scene'
 import { Icon } from './Icons'
+import { groupCues, type Grouping } from './library'
 import { ThemeSwitch, useTheme } from './Theme'
 import './styles.css'
 
@@ -50,6 +51,8 @@ function App() {
   const theme = useTheme()
   const [state, setState] = useState<StudioState>()
   const [id, setId] = useState('')
+  const [grouping, setGrouping] = useState<Grouping>('role')
+  const [closed, setClosed] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'voice' | 'selected'>('all')
   const [error, setError] = useState('')
@@ -57,7 +60,35 @@ function App() {
   const [edits, setEdits] = useState(new Map<string, Edit>())
   const [voices, setVoices] = useState<Voice[]>([])
   const [busy, setBusy] = useState(false)
-  const [modal, setModal] = useState<'design' | 'review' | 'setup'>()
+  const [modal, setModal] = useState<'design' | 'review' | 'setup' | 'game'>()
+  const [preview, setPreview] = useState<{ url: string; revision: string; count: number }>()
+  const [handoff, setHandoff] = useState<Handoff | null>()
+  useEffect(
+    () => () => {
+      if (preview?.url.startsWith('blob:')) URL.revokeObjectURL(preview.url)
+    },
+    [preview],
+  )
+  useEffect(() => {
+    if (modal !== 'review' || !state || state.demo || !state.choices.length) return
+    const control = new AbortController()
+    let timer: number
+    const poll = async () => {
+      try {
+        const response = await request('handoff', undefined, control.signal)
+        const answer = await response.json()
+        if (!control.signal.aborted) setHandoff(answer)
+      } catch (e) {
+        if (!control.signal.aborted) setError(String(e))
+      }
+      if (!control.signal.aborted) timer = window.setTimeout(poll, 1800)
+    }
+    void poll()
+    return () => {
+      control.abort()
+      clearTimeout(timer)
+    }
+  }, [modal, state?.revision])
   const [originalSha256, setOriginalSha256] = useState('')
   const [takeSha256, setTakeSha256] = useState('')
   const [mediaVersion, setMediaVersion] = useState(0)
@@ -106,7 +137,7 @@ function App() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [edits])
   const selected = new Map(state?.choices.map((choice) => [choice.id, choice]))
-  const matches = (state?.lines ?? []).filter(
+  const filtered = (state?.lines ?? []).filter(
     (l) =>
       (filter === 'all' || (filter === 'voice' ? l.kind === 'voice' : selected.has(l.id))) &&
       [l.id, l.path, l.role, l.scene, l.source, l.text, ...l.takes.map((take) => take.text)]
@@ -114,18 +145,27 @@ function App() {
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   )
+  const groups = groupCues(filtered, grouping)
+  const matches = groups.flatMap((g) => g.lines)
   const line = matches.find((l) => l.id === id) ?? matches[0]
   const index = line ? matches.indexOf(line) : -1
   function move(delta: number) {
     const next = matches[index + delta]
     if (next) {
+      const group = groups.find((g) => g.lines.includes(next))
+      if (group && closed.has(group.key))
+        setClosed((previous) => {
+          const open = new Set(previous)
+          open.delete(group.key)
+          return open
+        })
       setId(next.id)
       setError('')
     }
   }
   useEffect(() => {
     document.querySelector('.rows [aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [line?.id])
+  }, [line?.id, grouping])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (modal || e.metaKey || e.altKey || e.ctrlKey || (e.target as HTMLElement).matches('input,textarea,select'))
@@ -264,6 +304,7 @@ function App() {
       await onTake(result.take)
     })
   const close = () => {
+    setPreview(undefined)
     setModal(undefined)
     setCopied(false)
   }
@@ -277,11 +318,39 @@ function App() {
       .then(() => setCopied(true))
       .catch(() => setError(t('copyManual')))
   }
-  const instruction = choices.some((c) => !c.path)
-    ? t('linkCue') + '\n.aniwaffle/selection.json'
-    : mode === 'packed'
-      ? t('packed') + '\n.aniwaffle/selection.json'
-      : t('apply') + '\n.aniwaffle/selection.json'
+  const ticket = handoff?.revision === revision ? handoff : null
+  const sendRequest = (action: Handoff['action']) =>
+    task(async () => {
+      const request = await post<Handoff>('handoff', { revision, action })
+      setHandoff(request)
+      setCopied(false)
+      setModal('review')
+    })
+  const play = () =>
+    state.playtest
+      ? task(async () => {
+          const { url } = await post<{ url: string }>('playtest', { revision })
+          setPreview({ url, revision, count: choices.length })
+          setModal('game')
+        })
+      : sendRequest('playtest')
+  const playButton = (
+    <button
+      className="playtest primary"
+      disabled={busy || !!syncError || (!state.playtest && ticket?.action === 'playtest' && !ticket.message)}
+      onClick={play}
+    >
+      <Icon name="game" />
+      {t(state.playtest ? 'playtest' : 'askPlaytest')}
+    </button>
+  )
+  const instruction = ticket
+    ? t('readRequest')
+    : choices.some((c) => !c.path)
+      ? t('linkCue') + '\n.aniwaffle/selection.json'
+      : mode === 'packed'
+        ? t('packed') + '\n.aniwaffle/selection.json'
+        : t('apply') + '\n.aniwaffle/selection.json'
   function download() {
     const blob = new Blob([JSON.stringify({ version: 1, project, mode, lines: choices }, null, 2)], {
       type: 'application/json',
@@ -340,6 +409,19 @@ function App() {
               <Icon name="list" />
               {t('library')} <small>{lines.length}</small>
             </h2>
+            <select
+              className="groupBy"
+              value={grouping}
+              aria-label={t('groupBy')}
+              onChange={(e) => {
+                setGrouping(e.currentTarget.value as Grouping)
+                setClosed(new Set())
+              }}
+            >
+              <option value="role">{t('byRole')}</option>
+              <option value="scene">{t('byScene')}</option>
+              <option value="script">{t('byScript')}</option>
+            </select>
             <button className="icon" title={t('reload')} aria-label={t('reload')} onClick={reload}>
               <Icon name="reload" />
             </button>
@@ -352,46 +434,78 @@ function App() {
               value={query}
               placeholder={t('search')}
               aria-label={t('search')}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setClosed(new Set())
+              }}
             />
           </div>
           <div className="tabs">
             {(['all', 'voice', 'selected'] as const).map((k) => (
-              <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>
+              <button
+                key={k}
+                aria-pressed={filter === k}
+                onClick={() => {
+                  setFilter(k)
+                  setClosed(new Set())
+                }}
+              >
                 {t(k)}
               </button>
             ))}
           </div>
           <div className="rows">
             {!matches.length && <p className="nothing">{t('filterEmpty')}</p>}
-            {matches.map((l, i) => (
-              <button
-                className="cue"
-                key={l.id}
-                title={l.path || l.source}
-                aria-current={l === line}
-                onClick={() => {
-                  setId(l.id)
-                  setError('')
-                }}
-              >
-                <span className="number">{String(i + 1).padStart(2, '0')}</span>
-                <span className="caption">
-                  <span>
-                    <b>{label(l)}</b>
-                    <small>{l.scene || t(l.kind)}</small>
-                  </span>
-                  <span>{l.text || l.path}</span>
-                </span>
-                {edits.get(JSON.stringify([l.id, l.path]))?.text !== undefined && (
-                  <i className="dot" title={t('changed')} />
+            {groups.map((g) => (
+              <div className="cueGroup" key={g.key}>
+                {grouping !== 'script' && (
+                  <button
+                    className="groupHeading"
+                    aria-expanded={!closed.has(g.key)}
+                    onClick={() =>
+                      setClosed((previous) => {
+                        const next = new Set(previous)
+                        if (!next.delete(g.key)) next.add(g.key)
+                        return next
+                      })
+                    }
+                  >
+                    <Icon name="next" />
+                    <span>{g.name || t(g.fallback)}</span>
+                    <small>{g.lines.length}</small>
+                  </button>
                 )}
-                {selected.has(l.id) && (
-                  <span className="tick" title={t('selected')}>
-                    <Icon name="check" />
-                  </span>
-                )}
-              </button>
+                {!closed.has(g.key) &&
+                  g.lines.map((l, i) => (
+                    <button
+                      className="cue"
+                      key={l.id}
+                      title={l.path || l.source}
+                      aria-current={l === line}
+                      onClick={() => {
+                        setId(l.id)
+                        setError('')
+                      }}
+                    >
+                      <span className="number">{String(g.offset + i + 1).padStart(2, '0')}</span>
+                      <span className="caption">
+                        <span>
+                          <b>{grouping === 'role' && l.role ? l.scene || t(l.kind) : label(l)}</b>
+                          {grouping === 'script' && <small>{l.scene || t(l.kind)}</small>}
+                        </span>
+                        <span>{l.text || l.path}</span>
+                      </span>
+                      {edits.get(JSON.stringify([l.id, l.path]))?.text !== undefined && (
+                        <i className="dot" title={t('changed')} />
+                      )}
+                      {selected.has(l.id) && (
+                        <span className="tick" title={t('selected')}>
+                          <Icon name="check" />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+              </div>
             ))}
           </div>
           <footer>
@@ -680,15 +794,18 @@ function App() {
               <small className={changed ? 'warning' : ''}>
                 {changed ? t('stale') : take && take.text !== text ? t('outdated') : t('note')}
               </small>
-              {take && (
-                <button
-                  className={chosen ? 'selected' : 'primary'}
-                  disabled={busy || (!chosen && !((!line.path || originalSha256) && takeSha256)) || !!syncError}
-                  onClick={() => choose(line.id, chosen ? null : take.path)}
-                >
-                  {chosen ? '✓ ' + t('clear') : t('choose')}
-                </button>
-              )}
+              <div className="takeActions">
+                {!!choices.length && playButton}
+                {take && (
+                  <button
+                    className={chosen ? 'selected' : 'primary'}
+                    disabled={busy || (!chosen && !((!line.path || originalSha256) && takeSha256)) || !!syncError}
+                    onClick={() => choose(line.id, chosen ? null : take.path)}
+                  >
+                    {chosen ? '✓ ' + t('clear') : t('choose')}
+                  </button>
+                )}
+              </div>
             </div>
           </article>
         ) : (
@@ -745,6 +862,25 @@ function App() {
           />
         </Modal>
       )}
+      {modal === 'game' && preview && (
+        <Modal close={close}>
+          <div className="row">
+            <h2>
+              {t('playtest')} · {preview.count}
+            </h2>
+            <button onClick={close}>{t('restore')}</button>
+          </div>
+          <iframe
+            className="gameFrame"
+            title={t('playtest')}
+            sandbox="allow-scripts allow-pointer-lock"
+            allow="autoplay; fullscreen"
+            referrerPolicy="no-referrer"
+            src={preview.url}
+          />
+          <small>{preview.revision === revision ? t('isolated') : t('snapshotChanged')}</small>
+        </Modal>
+      )}
       {modal === 'review' && (
         <Modal close={close}>
           <h2>
@@ -755,6 +891,26 @@ function App() {
             <p>{t('none')}</p>
           ) : (
             <>
+              <div className="reviewActions">
+                {playButton}
+                {!state.demo && (
+                  <button
+                    disabled={busy || !!syncError || (ticket?.action === 'apply-preview' && !ticket.message)}
+                    onClick={() => sendRequest('apply-preview')}
+                  >
+                    {t('askApply')}
+                  </button>
+                )}
+              </div>
+              {ticket && (
+                <div className="agentAnswer" role="status">
+                  <b>{t(ticket.message ? 'agentReply' : ticket.action === 'playtest' ? 'askPlaytest' : 'askApply')}</b>
+                  <p>{ticket.message || t('agentPending')}</p>
+                  {!ticket.message && (
+                    <button onClick={() => copy(instruction)}>{copied ? t('copied') : t('copy')}</button>
+                  )}
+                </div>
+              )}
               {choices.map((c) => {
                 const row = lines.find((l) => l.id === c.id && l.path === c.path)
                 const tr = row?.takes.find((r) => r.path === c.take)
@@ -776,9 +932,11 @@ function App() {
                   </div>
                 )
               })}
-              <pre>{instruction}</pre>
+              {!state.demo && !ticket && <pre>{instruction}</pre>}
               <div className="tools">
-                <button onClick={() => copy(instruction)}>{copied ? t('copied') : t('copy')}</button>
+                {!state.demo && !ticket && (
+                  <button onClick={() => copy(instruction)}>{copied ? t('copied') : t('copy')}</button>
+                )}
                 <button onClick={download}>{t('export')}</button>
               </div>
             </>

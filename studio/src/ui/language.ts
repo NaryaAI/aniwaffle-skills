@@ -1,6 +1,36 @@
 export const languages = ['en', 'ja', 'zh'] as const
 export type Language = (typeof languages)[number]
 const words = {
+  playtest: ['Playtest', 'テストプレイ', '试玩这版'],
+  askPlaytest: ['Request playtest', '試遊版を依頼', '请 Agent 准备试玩版'],
+  askApply: ['Preview game changes', '反映内容を確認', '请 Agent 预览写回'],
+  agentPending: [
+    'Request saved locally. If your agent is idle, copy this request into your current chat.',
+    '依頼をローカルに保存しました。応答がなければ、今のチャットに貼り付けてください。',
+    '请求已保存在本地。如果 Agent 没在等待，请复制到当前对话。',
+  ],
+  readRequest: [
+    'Use aniwaffle-voice-studio wait in this project. Verify the latest request, prepare only a preview and reply in Studio. Leave originals untouched.',
+    'このプロジェクトで aniwaffle-voice-studio の wait を実行し、最新の依頼を確認してプレビューを作成し、Studio に返信してください。原本は変更しないでください。',
+    '请用 aniwaffle-voice-studio 的 wait 读取当前项目的最新请求，核实选择后只准备预览，用 reply 回复 Studio。保持原件不变。',
+  ],
+  agentReply: ['Agent reply', 'エージェントからの返信', 'Agent 回复'],
+  isolated: [
+    'Temporary game copy with your selected audio. Original game files stay unchanged.',
+    '選択した音声を一時コピーで再生中です。元のゲームは変更されません。',
+    '仅在临时副本中试听所选配音，原游戏保持不变。',
+  ],
+  snapshotChanged: [
+    'Selection changed. Reopen to hear the latest version.',
+    '選択が変わりました。開き直すと反映されます。',
+    '选择已变更，重新打开可听到最新版本。',
+  ],
+  groupBy: ['Group cues by', 'グループ表示', '台词分组'],
+  byRole: ['Cast', '役別', '按角色'],
+  byScene: ['Scene', '場面別', '按场景'],
+  byScript: ['Script', '台本順', '剧本顺序'],
+  noRole: ['Unassigned / Narration', '役未設定・地の文', '未分配 / 旁白'],
+  noScene: ['Unassigned scene', '場面未設定', '未分配场景'],
   theme: ['Appearance', '外観', '主题'],
   light: ['Light theme', 'ライトモード', '浅色主题'],
   dark: ['Dark theme', 'ダークモード', '深色主题'],

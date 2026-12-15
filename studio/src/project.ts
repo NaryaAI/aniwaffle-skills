@@ -385,6 +385,15 @@ export class StudioProject {
       files: paths.size,
       visuals: media.size,
       illustrated: project.lines.filter((l) => l.visual).length,
+      coverage: {
+        roles: new Set(project.lines.map((l) => l.role.trim()).filter(Boolean)).size,
+        unassignedVoices: project.lines.filter((l) => l.kind === 'voice' && !l.role.trim()).length,
+        unvoiced: project.lines.filter((l) => l.path === null).length,
+        animation: project.lines.filter((l) => l.visual?.kind === 'animation').length,
+        frame: project.lines.filter((l) => l.visual?.kind === 'frame').length,
+        background: project.lines.filter((l) => l.visual?.kind === 'background').length,
+        noVisual: project.lines.filter((l) => !l.visual).length,
+      },
       selected: project.choices.length,
       revision: project.revision,
     }

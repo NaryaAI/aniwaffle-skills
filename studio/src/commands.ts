@@ -1,8 +1,10 @@
+import { loadGame, waitForAgent, reply } from './handoff'
 import { fork } from 'node:child_process'
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StudioError } from './error'
+import { discover, mapScript } from './discovery'
 import { renpy } from './renpy'
 import { importFile } from './import'
 import { changeFiles } from './changes'
@@ -12,7 +14,11 @@ import { generate, type StudioApi } from './speech'
 
 const inputs: Record<string, string[]> = {
   doctor: [],
+  wait: ['timeout'],
+  reply: ['id', 'revision', 'message'],
   renpy: [],
+  discover: [],
+  map: ['file', 'fields', 'rows', 'mode'],
   serve: [],
   start: [],
   status: [],
@@ -34,6 +40,7 @@ interface Options {
   dir?: string
   config: string
   env: NodeJS.ProcessEnv
+  playtest?: boolean
   api?: StudioApi
   json: boolean
   open?: (url: string) => void
@@ -55,7 +62,10 @@ async function session(file: string, stop = false) {
   }).catch(() => null)
   if (!response || response.status === 401 || response.status === 404) return null
   if (!response.ok) throw new Error('Studio is busy. Finish the current operation first.')
-  return { ...((await response.json()) as { pid: number; origin: string | null; workspace?: string }), url }
+  return {
+    ...((await response.json()) as { pid: number; origin: string | null; workspace?: string; playtest?: boolean }),
+    url,
+  }
 }
 
 // A coding agent must be able to continue the same conversation after opening
@@ -68,6 +78,7 @@ async function background(root: string, options: Options) {
     root,
     '--json',
     '--no-open',
+    ...(options.playtest ? ['--playtest'] : []),
     ...(api ? ['--online', '--origin', api.apiOrigin] : ['--offline']),
     ...(api?.organizationId ? ['--org', api.organizationId] : []),
   ]
@@ -114,7 +125,9 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const existing = await session(file)
     if (existing) {
       check(
-        existing.origin === (opts.api?.apiOrigin ?? null) && existing.workspace === opts.api?.organizationId,
+        !!existing.playtest === !!opts.playtest &&
+          existing.origin === (opts.api?.apiOrigin ?? null) &&
+          existing.workspace === opts.api?.organizationId,
         'Studio is already open with different connection settings. Run studio.mjs stop before switching.',
       )
       opts.open?.(existing.url)
@@ -122,11 +135,12 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     }
     if (command === 'start') {
       await store.load()
+      if (opts.playtest) await loadGame(store)
       const active = await background(store.root, opts)
       opts.open?.(active.url)
       return { ...active, running: true, reused: false }
     }
-    const server = await serveStudio(store, opts.api, opts.config)
+    const server = await serveStudio(store, opts.api, opts.config, opts.playtest)
     let stop: () => void
     const signal = new Promise<void>((done) => {
       stop = done
@@ -158,8 +172,12 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const work = () => changeFiles(store, command === 'undo', body.confirm)
     return body.confirm === undefined ? work() : store.mutate(work)
   }
+  if (command === 'wait') return waitForAgent(store, body.timeout)
+  if (command === 'reply') return reply(store, body)
   if (command === 'init') return store.init(body)
   if (command === 'edit') return store.edit(body.revision, body.changes)
+  if (command === 'discover') return discover(store)
+  if (command === 'map') return mapScript(store, body)
   if (command === 'renpy') return renpy(store)
   if (command === 'scan') return store.inventory()
   const state = await store.load()

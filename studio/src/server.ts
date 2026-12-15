@@ -1,3 +1,4 @@
+import { loadGame, playtest, currentRequest, requestAgent } from './handoff'
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -41,7 +42,7 @@ function send(res: ServerResponse, status: number, data: unknown, type = 'applic
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Content-Security-Policy':
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; media-src blob:; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   })
   res.end(type === 'application/json' ? JSON.stringify(data) : data)
 }
@@ -66,7 +67,13 @@ async function saveTheme(config: string, theme: Theme) {
   }
 }
 
-export async function serveStudio(store: StudioProject, api?: StudioApi, config?: string) {
+export async function serveStudio(store: StudioProject, api?: StudioApi, config?: string, enablePlaytest = false) {
+  const game = enablePlaytest ? await loadGame(store) : null
+  let pending: { path: string; html: string; timer: NodeJS.Timeout } | undefined
+  const clear = () => {
+    clearTimeout(pending?.timer)
+    pending = undefined
+  }
   const token = randomBytes(32).toString('hex')
   let busy = false
   let origin = ''
@@ -99,6 +106,19 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
         : new URL('../assets/studio-ui.css', import.meta.url)
       return send(res, 200, await readFile(file), script ? 'text/javascript' : 'text/css')
     }
+    if (req.method === 'GET' && pending && path === pending.path) {
+      const snapshot = pending.html
+      clear()
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy':
+          "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: data:; font-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      })
+      return res.end(snapshot)
+    }
     // The fragment stays out of requests, referrers and cross-port cookies.
     if (req.headers.authorization !== 'Bearer ' + token)
       return send(res, 401, { error: 'Open the private link from the CLI.' })
@@ -111,7 +131,12 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
     )
       return send(res, 403, { error: 'Expected a same-origin request.' })
     if (req.method === 'GET' && path === '/api/session')
-      return send(res, 200, { pid: process.pid, origin: api?.apiOrigin ?? null, workspace: api?.organizationId })
+      return send(res, 200, {
+        pid: process.pid,
+        playtest: !!game,
+        origin: api?.apiOrigin ?? null,
+        workspace: api?.organizationId,
+      })
     if (req.method === 'POST' && path === '/api/theme' && config) {
       const { theme } = await body(req, false)
       check(isTheme(theme), 'Invalid theme.')
@@ -125,10 +150,13 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       return
     }
     const state = await refresh(url.searchParams.has('refresh'))
+    if (req.method === 'GET' && path === '/api/handoff')
+      return send(res, 200, await currentRequest(store, state.revision))
     if (req.method === 'GET' && path === '/api/state') {
       if (url.searchParams.get('revision') === state.revision) return send(res, 204, null)
       return send(res, 200, {
         ...state,
+        playtest: !!game,
         designSupported: api?.designSupported ?? false,
         origin: api?.apiOrigin ?? null,
         workspace: api?.organizationId,
@@ -155,6 +183,15 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       return send(res, 409, { error: 'Project changed. Refresh before continuing.' })
     busy = true
     try {
+      if (path === '/api/handoff') return send(res, 200, await requestAgent(store, state.revision, data.action))
+      if (path === '/api/playtest') {
+        check(game, 'No playtest prepared. Ask the agent for a game copy.')
+        const html = await playtest(store, state.revision, game)
+        const url = '/playtest/' + randomBytes(32).toString('hex')
+        clear()
+        pending = { path: url, html, timer: setTimeout(clear, 60000).unref() }
+        return send(res, 200, { url })
+      }
       if (upload && Buffer.isBuffer(data.bytes))
         return send(res, 200, await importTake(store, state, data, str(data.name, 'name', 256), data.bytes))
       if (path === '/api/script') {
@@ -196,6 +233,7 @@ export async function serveStudio(store: StudioProject, api?: StudioApi, config?
       })
     })
   })
+  server.once('close', clear)
   await new Promise<void>((ok, fail) => {
     server.once('error', fail)
     server.listen(0, '127.0.0.1', ok)

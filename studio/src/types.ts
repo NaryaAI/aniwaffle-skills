@@ -46,6 +46,8 @@ export interface StudioState extends Project {
   origin: string | null
   workspace?: string
   designSupported?: boolean
+  playtest?: boolean
+  demo?: boolean
 }
 export interface Voice {
   id: string
@@ -55,4 +57,10 @@ export interface DesignStatus {
   draftId: string
   state: 'draft' | 'cloning' | 'ready' | 'failed' | 'deleted'
   voiceId?: string | null
+}
+export interface Handoff {
+  id: string
+  action: 'playtest' | 'apply-preview'
+  revision: string
+  message: string
 }

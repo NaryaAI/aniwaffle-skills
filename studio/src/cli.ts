@@ -14,9 +14,14 @@ node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input 
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
 serve       Serve in the foreground. Both modes default to offline. Use --online for synthesis.
+            Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
+wait        Read a local preview request and verified choices. Optional -f timeout=30
+reply       Answer the current request with id, revision and message
 status      Get the current local session
 stop        Close the session for this project
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
+discover    Detect engine clues and sample audio, visuals, scripts and archives
+map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
 scan        Inventory loose audio without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
@@ -30,7 +35,7 @@ apply       Preview loose-file replacements. Confirm using -f confirm=HASH
 undo        Preview restoration of the last batch. Confirm using -f confirm=HASH
 
 Speech uses the signed-in aniwaffle CLI. Use --org ID to pin a workspace. Generation can use credits.
-No project scripts are executed. No subcommand reads stdin. See SKILL.md for the manifest contract.`
+No game scripts run in Node. No subcommand reads stdin. See SKILL.md for the manifest contract.`
 
 function openUrl(url: string) {
   const [cmd, args] =
@@ -71,6 +76,7 @@ export async function runCli({
         json: { type: 'boolean' },
         offline: { type: 'boolean' },
         online: { type: 'boolean' },
+        playtest: { type: 'boolean' },
         'no-open': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -82,6 +88,7 @@ export async function runCli({
     }
     check(positionals.length === 1 && studioCommands.includes(cmd), 'Unknown command. Run studio.mjs --help.')
     const session = cmd === 'start' || cmd === 'serve'
+    check(!v.playtest || session, '--playtest requires start or serve.')
     check(!v.online || session || cmd === 'generate', 'Use --online with start or serve.')
     check(!v.offline || (!v.online && cmd !== 'generate' && cmd !== 'doctor'), 'Conflicting offline options.')
     check(!v['no-open'] || session, '--no-open requires start or serve.')
@@ -110,6 +117,7 @@ export async function runCli({
     result(
       await runStudio(cmd, body, {
         dir: v.dir,
+        playtest: v.playtest,
         env,
         config: join(env.HOME || env.USERPROFILE || homedir(), '.aniwaffle-voice-studio'),
         api,

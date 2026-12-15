@@ -10,6 +10,8 @@ import { generate } from './speech'
 import { serveStudio } from './server'
 import { manifest, StudioProject } from './project'
 import { changeFiles } from './changes'
+import { groupCues } from './ui/library'
+import { requestAgent, loadGame } from './handoff'
 
 let dir: string
 let store: StudioProject
@@ -595,4 +597,171 @@ describe('Aniwaffle Voice Studio appearance', () => {
       await cli('stop')
     }
   }, 20000)
+})
+
+describe('cross-project preparation', () => {
+  it('reports engine evidence and assets without evaluating project code or traversing links', async () => {
+    await mkdir(join(dir, 'ProjectSettings'))
+    await writeFile(join(dir, 'ProjectSettings/ProjectVersion.txt'), '')
+    for (const path of ['index.html', 'project.godot', 'story.ink', 'game.pck', 'main.rpy', 'a.uproject'])
+      await writeFile(join(dir, path), '')
+    await symlink(join(dir, 'hi.wav'), join(dir, 'shortcut.mp3'))
+    const result = await cli('discover')
+    expect(result.engines).toEqual(expect.arrayContaining(['Web', 'Godot', 'Ren’Py', 'Ink', 'Unity', 'Unreal']))
+    expect(result.audio.count).toBe(3)
+    expect(result.archives.sample).toEqual(['game.pck'])
+    expect(await store.read(manifest)).toBeNull()
+  })
+  it('maps nested localized JSON and dictionary keys, preserving silence, shared paths, source order and role groups', async () => {
+    await writeFile(join(dir, 'a.webm'), 'movie')
+    await writeFile(
+      join(dir, 'story.json'),
+      JSON.stringify({
+        chapter: {
+          events: [
+            { key: 0, actor: { name: 'Ina' }, loc: { ja: '昼' }, wav: 'hi.wav', clip: 'a.webm' },
+            { key: 1, actor: { name: 'Noa' }, loc: { ja: '夜' }, wav: 'gone.wav', clip: 'gone.webp' },
+            { key: 2, actor: { name: 'Ina' }, loc: { ja: '朝' }, wav: 'hi.wav' },
+            { key: 3, loc: { ja: '夕方' } },
+            { key: 4 },
+          ],
+        },
+        labels: { a: '開く', b: '閉じる' },
+      }),
+    )
+    const { plan, warnings } = await cli(
+      'map',
+      '--input',
+      JSON.stringify({
+        file: 'story.json',
+        rows: 'chapter.events',
+        fields: { id: 'key', text: 'loc.ja', role: 'actor.name', path: 'wav', visual: 'clip' },
+      }),
+    )
+    expect(warnings).toHaveLength(3)
+    expect(plan.lines[0]).toMatchObject({ id: '0', text: '昼', visual: { kind: 'animation', path: 'a.webm' } })
+    expect(plan.lines[1].path).toBeNull()
+    expect(plan.lines[1].visual).toBeUndefined()
+    expect((await cli('map', '-f', 'file=story.json', '-f', 'rows=labels')).plan.lines[1]).toMatchObject({
+      id: 'b',
+      text: '閉じる',
+    })
+    expect(await store.read(manifest)).toBeNull()
+    expect(await store.init(plan)).toMatchObject({
+      coverage: { roles: 2, unassignedVoices: 1, unvoiced: 2, animation: 1, noVisual: 3 },
+    })
+    const lines = (await store.load()).lines
+    const groups = groupCues(lines, 'role')
+    expect(groups.map((g) => [g.name, g.lines.map((l) => l.id), g.offset])).toEqual([
+      ['Ina', ['0', '2'], 0],
+      ['Noa', ['1'], 2],
+      ['', ['3'], 3],
+    ])
+    expect(groups.at(-1)?.fallback).toBe('noRole')
+    expect(groupCues(lines, 'script')[0].lines.map((l) => l.id)).toEqual(['0', '1', '2', '3'])
+    expect(groupCues(lines, 'scene')[0].fallback).toBe('noScene')
+  })
+  it('reads Yarn nodes as literal dialogue and leaves commands and choices out', async () => {
+    await writeFile(
+      join(dir, 'story.yarn'),
+      'title: Garden\n---\n<<jump Elsewhere>>\n// hi\n-> enter\n  Kim: Open wide! #line:abc123\nRain falls.\n===\ntitle: End\n---\nPia: Bye.\n===',
+    )
+    const { plan } = await cli('map', '-f', 'file=story.yarn')
+    expect(plan.lines).toMatchObject([
+      { id: 'abc123', role: 'Kim', text: 'Open wide!', scene: 'Garden', path: null },
+      { role: '', text: 'Rain falls.' },
+      { role: 'Pia', scene: 'End' },
+    ])
+  })
+  it('supports quoted localization CSV and TSV columns and refuses ambiguous or unsafe mappings', async () => {
+    await writeFile(
+      join(dir, 'dialogue.csv'),
+      '\uFEFFKey,Actor,en.US,File\r\nc1,A,"Say, ""go""\nnow",hi.wav\r\nc2,B,Wait,\r\n',
+    )
+    const fields = { id: 'Key', text: 'en.US', role: 'Actor', path: 'File' }
+    const { plan } = await cli('map', '--input', JSON.stringify({ file: 'dialogue.csv', fields }))
+    expect(plan.lines).toMatchObject([
+      { id: 'c1', role: 'A', text: 'Say, "go"\nnow', path: 'hi.wav' },
+      { id: 'c2', path: null },
+    ])
+    await writeFile(join(dir, 'story.tsv'), 'id\ttext\n1\tTest')
+    expect((await cli('map', '-f', 'file=story.tsv')).plan.lines[0].text).toBe('Test')
+    for (const body of [
+      'id,text\na,x\na,y',
+      'text,text\nx,y',
+      'id,text\na,"oops',
+      'id,text,path\na,x,../x.wav',
+      'id,text\na,b,c',
+    ]) {
+      await writeFile(join(dir, 'dialogue.csv'), body)
+      expect((await call(['map', '-f', 'file=dialogue.csv'])).code).toBe(2)
+    }
+  })
+})
+
+describe('isolated preview and local agent requests', () => {
+  it('only serves a sandboxed single-use snapshot on opt-in, rechecks audio and safely serializes cue IDs', async () => {
+    const id = '</script><script>alert(1)</script>$&'
+    await store.init({ ...fixture, lines: [{ ...fixture.lines[0], id }] })
+    await store.select(await store.load(), id, 'take.wav')
+    const { revision } = await store.load()
+    const file = join(dir, '.aniwaffle/playtest.html')
+    const game = '<script>const takes=__ANIWAFFLE_TAKES_V1__</script>'
+    await writeFile(file, game + game)
+    await expect(loadGame(store)).rejects.toThrow(/exactly one/)
+    await writeFile(file, game)
+    for (const enabled of [false, true]) {
+      const server = await serveStudio(store, undefined, undefined, enabled)
+      try {
+        const { origin, hash } = new URL(server.url)
+        const headers = { authorization: 'Bearer ' + hash.slice(1), origin, 'Content-Type': 'application/json' }
+        const launch = () =>
+          fetch(origin + '/api/playtest', { headers, method: 'POST', body: JSON.stringify({ revision }) })
+        expect((await fetch(origin + '/api/playtest', { method: 'POST' })).status).toBe(401)
+        const result = await launch()
+        if (!enabled) {
+          expect(result.status).toBe(400)
+          continue
+        }
+        const { url } = await result.json()
+        const first = await fetch(origin + url)
+        expect(first.headers.get('Content-Security-Policy')).toContain('sandbox allow-scripts')
+        expect(first.headers.get('Content-Security-Policy')).not.toContain('allow-same-origin')
+        const html = await first.text()
+        expect(html).not.toContain(id)
+        expect(html).not.toContain('take.wav')
+        expect(JSON.parse(html.slice(game.indexOf('__ANI'), -9))).toEqual([
+          { id, type: 'audio/wav', audio: Buffer.from('sound of take.wav').toString('base64') },
+        ])
+        expect((await fetch(origin + url)).status).toBe(401)
+        await writeFile(join(dir, 'take.wav'), 'unexpected')
+        expect((await launch()).status).toBe(400)
+        expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
+      } finally {
+        await server.close()
+      }
+    }
+  })
+  it('binds a replaceable request and one plain-text reply to the current selection', async () => {
+    await store.init(fixture)
+    expect((await call(['wait'])).data.request).toBeNull()
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const { revision } = await store.load()
+    const one = await requestAgent(store, revision, 'playtest')
+    const status = await cli('wait', '-f', 'timeout=1')
+    expect(status.request).toEqual(one)
+    expect(status.choices[0].id).toBe('hi')
+    const two = await requestAgent(store, revision, 'apply-preview')
+    const answer = (id: string) =>
+      call(['reply', '--input', JSON.stringify({ id, revision, message: '<b>Listen</b>' })])
+    expect((await answer(one.id)).code).toBe(2)
+    expect((await answer(two.id)).data.message).toBe('<b>Listen</b>')
+    expect((await answer(two.id)).code).toBe(2)
+    expect((await call(['wait'])).data.request).toBeNull()
+    const old = await requestAgent(store, revision, 'playtest')
+    await store.select(await store.load(), 'hi', null)
+    expect((await answer(old.id)).code).toBe(5)
+    expect((await call(['wait'])).data.request).toBeNull()
+    expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
+  })
 })

@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { spawn } from "node:child_process";
-import { readFile as readFile6, realpath as realpath2 } from "node:fs/promises";
+import { readFile as readFile8, realpath as realpath2 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
 import { join as join4 } from "node:path";
 import { parseArgs } from "node:util";
@@ -315,16 +315,16 @@ var StudioProject = class _StudioProject {
         const row = rows.get(id);
         check(row && !edited.has(id), "Unknown or duplicate line id: " + id);
         edited.add(id);
-        const { take, ...fields } = change;
+        const { take, ...fields2 } = change;
         check(
-          Object.keys(fields).every(
+          Object.keys(fields2).every(
             (key) => ["id", "role", "scene", "visual", "text", "kind", "source", "voiceId"].includes(key)
           ),
           "Unexpected line field."
         );
-        if (fields.text !== void 0 && row.takes)
+        if (fields2.text !== void 0 && row.takes)
           row.takes = list(row.takes, "takes").map((t) => ({ text: row.text ?? "", ...record(t) }));
-        Object.assign(row, fields);
+        Object.assign(row, fields2);
         if (take !== void 0) row.takes = [...list(row.takes ?? [], "takes"), take];
       }
       check(edited.size, "Provide at least one change.");
@@ -399,6 +399,15 @@ var StudioProject = class _StudioProject {
       files: paths.size,
       visuals: media.size,
       illustrated: project.lines.filter((l) => l.visual).length,
+      coverage: {
+        roles: new Set(project.lines.map((l) => l.role.trim()).filter(Boolean)).size,
+        unassignedVoices: project.lines.filter((l) => l.kind === "voice" && !l.role.trim()).length,
+        unvoiced: project.lines.filter((l) => l.path === null).length,
+        animation: project.lines.filter((l) => l.visual?.kind === "animation").length,
+        frame: project.lines.filter((l) => l.visual?.kind === "frame").length,
+        background: project.lines.filter((l) => l.visual?.kind === "background").length,
+        noVisual: project.lines.filter((l) => !l.visual).length
+      },
       selected: project.choices.length,
       revision: project.revision
     };
@@ -535,15 +544,301 @@ async function connect(env, org, origin) {
   };
 }
 
+// src/handoff.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { readFile as readFile2, stat as stat2 } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+var ticket = ".aniwaffle/agent-request.json";
+var marker = "__ANIWAFFLE_TAKES_V1__";
+async function loadGame(store) {
+  const path = await store.file(".aniwaffle/playtest.html");
+  check((await stat2(path)).size <= 32 * 1024 * 1024, "Use a standalone playtest under 32 MB.");
+  const html2 = await readFile2(path, "utf8");
+  check(
+    html2.indexOf(marker) >= 0 && html2.indexOf(marker) === html2.lastIndexOf(marker),
+    "Expected exactly one " + marker + " in .aniwaffle/playtest.html."
+  );
+  return html2;
+}
+async function verified(store, revision2, embed = false) {
+  const state = await store.load();
+  assertRevision(state, revision2);
+  check(state.choices.length, "Select a take first.");
+  const lines = new Map(state.lines.map((l) => [l.id, l]));
+  const replacements = [];
+  let size = 0;
+  for (const choice of state.choices) {
+    const line = lines.get(choice.id);
+    const take = line?.takes.find((t) => t.path === choice.take);
+    const stale = "Recording changed. Review " + choice.id + " and select it again.";
+    check(
+      line && line.path === choice.path && take && take.text === choice.text && take.voiceId === choice.voiceId,
+      stale
+    );
+    check((line.path ? sha(await store.bytes(line.path)) : null) === choice.originalSha256, stale);
+    const bytes = await store.bytes(take.path);
+    check(sha(bytes) === choice.takeSha256, stale);
+    if (embed) {
+      size += bytes.length;
+      check(size <= 48 * 1024 * 1024, "Ask the agent for an external playtest for selections over 48 MB.");
+      replacements.push({ id: line.id, type: contentType(take.path), audio: bytes.toString("base64") });
+    }
+  }
+  assertRevision(await store.load(), revision2);
+  return { choices: state.choices, replacements };
+}
+async function playtest(store, revision2, game) {
+  const { replacements } = await verified(store, revision2, true);
+  const json = JSON.stringify(replacements).replaceAll("<", "\\u003c");
+  return game.replace(marker, () => json);
+}
+function action(value) {
+  check(value === "playtest" || value === "apply-preview", "Unknown agent request.");
+  return value;
+}
+async function currentRequest(store, revision2) {
+  const data = await store.read(ticket);
+  if (!data || data.revision !== revision2) return null;
+  return {
+    id: str(data.id, "request ID", 64),
+    action: action(data.action),
+    revision: revision2,
+    message: str(data.message, "message", 2e3, true)
+  };
+}
+async function requestAgent(store, revision2, kind) {
+  const task = action(kind);
+  await verified(store, revision2);
+  return store.mutate(async () => {
+    assertRevision(await store.load(), revision2);
+    const request = { id: randomUUID2(), action: task, revision: revision2, message: "" };
+    await store.write(ticket, request);
+    return request;
+  });
+}
+async function waitForAgent(store, timeout = 0) {
+  check(
+    typeof timeout === "number" && Number.isInteger(timeout) && timeout >= 0 && timeout <= 300,
+    "Use timeout in seconds from 0 to 300."
+  );
+  const end = Date.now() + 1e3 * timeout;
+  do {
+    const data = await store.read(ticket);
+    if (data && !data.message) {
+      const state = await store.load();
+      const request = await currentRequest(store, state.revision);
+      if (request && !request.message) {
+        const { choices } = await verified(store, state.revision);
+        return { request, choices };
+      }
+    }
+    if (Date.now() >= end) return { request: null };
+    await delay(Math.min(900, end - Date.now()));
+  } while (true);
+}
+async function reply(store, body2) {
+  const revision2 = str(body2.revision, "revision", 64);
+  const message = str(body2.message, "message", 2e3);
+  await verified(store, revision2);
+  return store.mutate(async () => {
+    assertRevision(await store.load(), revision2);
+    const request = await currentRequest(store, revision2);
+    check(request && request.id === body2.id && !request.message, "Request was replaced or already answered.");
+    const answer = { ...request, message };
+    await store.write(ticket, answer);
+    return answer;
+  });
+}
+
 // src/commands.ts
 import { fork } from "node:child_process";
-import { readFile as readFile5, mkdir as mkdir2, writeFile as writeFile5, rm as rm4 } from "node:fs/promises";
+import { readFile as readFile7, mkdir as mkdir2, writeFile as writeFile5, rm as rm4 } from "node:fs/promises";
 import { dirname, join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// src/renpy.ts
-import { readFile as readFile2, stat as stat2 } from "node:fs/promises";
+// src/discovery.ts
+import { readFile as readFile3, stat as stat3 } from "node:fs/promises";
 import { basename as basename2, extname as extname2 } from "node:path";
+var script = /\.(rpy|yarn|ink|json|csv|tsv|tres|gd|asset|dialogue|vtt|srt)$/i;
+var engines = [
+  ["Ren’Py", /\.rpy$/i],
+  ["Godot", /(?:^|\/)project\.godot$/i],
+  ["Unity", /(?:^|\/)ProjectSettings\/ProjectVersion\.txt$/i],
+  ["RPG Maker", /(?:^|\/)(?:js\/rmm[zv]_core\.js|data\/MapInfos\.json)$/i],
+  ["Unreal", /\.uproject$/i],
+  ["Web", /(?:^|\/)index\.html$/i],
+  ["Yarn Spinner", /\.yarn$/i],
+  ["Ink", /\.ink$/i]
+];
+async function discover(store) {
+  const files = await store.scan(() => true);
+  const found = engines.filter(([, test]) => files.some((f) => test.test(f))).map(([engine]) => engine);
+  const inventory = (matches2) => {
+    const paths = files.filter(matches2);
+    return { count: paths.length, sample: paths.slice(0, 32) };
+  };
+  return {
+    project: basename2(store.root),
+    engines: found,
+    scripts: inventory((p) => script.test(p)),
+    audio: inventory(contentType),
+    visuals: inventory(visualType),
+    archives: inventory((p) => /\.(rpa|pck|pak|bin|bundle|bank|assets|bnk|zip|asar)$/i.test(p)),
+    readers: [
+      "scan",
+      ...found.includes("Ren’Py") ? ["renpy"] : [],
+      ...files.some((p) => /\.(json|csv|tsv|yarn)$/i.test(p)) ? ["map"] : []
+    ]
+  };
+}
+function lookup(row, key) {
+  if (!key) return row;
+  if (row && typeof row === "object" && Object.hasOwn(row, key)) return row[key];
+  for (const part of key.split(".")) {
+    if (!row || typeof row !== "object" || !Object.hasOwn(row, part)) return;
+    row = row[part];
+  }
+  return row;
+}
+var fields = ["id", "text", "role", "scene", "path", "visual", "source", "kind", "voiceId"];
+function table(raw, separator) {
+  const rows = [];
+  let header;
+  let row = [], field = "", quoted = false, closed = false;
+  for (let i = 0; i <= raw.length; ++i) {
+    const ch = raw[i];
+    if (quoted) {
+      check(ch !== void 0, "Unterminated quoted field.");
+      if (ch !== '"') field += ch;
+      else if (raw[i + 1] === '"') {
+        field += '"';
+        ++i;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (ch === separator || ch === "\r" || ch === "\n" || ch === void 0) {
+      if (ch === "\r" && raw[i + 1] === "\n") ++i;
+      if (ch !== separator && !row.length && !field && !closed) continue;
+      check(row.length < 1024, "Split tables with more than 1024 columns.");
+      row.push(field);
+      field = "";
+      closed = false;
+      if (ch === separator) continue;
+      if (!header) {
+        header = row.map((k) => k.trim());
+        check(header.every(Boolean) && new Set(header).size === header.length, "Expected unique column names.");
+      } else {
+        check(header.length === row.length, "Wrong column count in record " + (rows.length + 1));
+        rows.push(Object.fromEntries(header.map((key, index) => [key, row[index]])));
+        check(rows.length <= 1e4, "Split tables over 10000 rows.");
+      }
+      row = [];
+    } else if (ch === '"' && !field && !closed) quoted = true;
+    else {
+      check(!closed && ch !== '"', "Unexpected quote or trailing text.");
+      field += ch;
+    }
+  }
+  return rows;
+}
+function readRows(body2, raw, file) {
+  const format = extname2(file).toLowerCase();
+  check(format === ".json" || body2.rows === void 0, "Only JSON accepts a rows path.");
+  if (format === ".csv" || format === ".tsv") return table(raw, format === ".csv" ? "," : "	");
+  if (format === ".yarn") {
+    const rows = [];
+    let scene = "", inside = false;
+    for (const [index, row] of raw.split(/\r?\n/).entries()) {
+      const value = row.trim();
+      if (value.startsWith("title:")) scene = value.slice(6).trim();
+      if (value === "---") {
+        inside = true;
+        continue;
+      }
+      if (value === "===") {
+        inside = false;
+        continue;
+      }
+      if (!inside || !value || /^(?:<<|->|\/\/|#)/.test(value)) continue;
+      const match = value.match(/^(?:([^:]{1,100}):\s+)?(.+?)(?:\s+#.*)?$/);
+      if (!match) continue;
+      const source = file + ":" + (index + 1);
+      check(rows.length < 1e4, "Split Yarn scripts over 10000 cues.");
+      rows.push({ id: value.match(/\s#line:([\w.-]+)/)?.[1] || source, role: match[1], text: match[2], scene, source });
+    }
+    return rows;
+  }
+  check(format === ".json", "Choose JSON, CSV, TSV or Yarn.");
+  const root = JSON.parse(raw);
+  const items = body2.rows === void 0 ? Array.isArray(root) ? root : lookup(root, "lines") : lookup(root, str(body2.rows, "rows", 256, true));
+  if (items && typeof items === "object" && !Array.isArray(items)) {
+    const entries = Object.entries(items);
+    check(entries.length <= 1e4, "Split scripts over 10000 cues.");
+    return entries.map(([id, item]) => typeof item === "string" ? { id, text: item } : { id, ...record(item) });
+  }
+  return list(items, "dialogue rows");
+}
+async function mapScript(store, body2) {
+  check(body2.mode === void 0 || body2.mode === "files" || body2.mode === "packed", "Expected mode files or packed.");
+  const file = str(body2.file, "file", 1024);
+  const input = await store.file(file);
+  check((await stat3(input)).size <= 16 * 1024 * 1024, "Split script files over 16 MB.");
+  const data = readRows(body2, (await readFile3(input, "utf8")).replace(/^\uFEFF/, ""), file);
+  const custom = record(body2.fields ?? {});
+  check(
+    Object.keys(custom).every((key) => fields.some((f) => f === key)),
+    "Unknown field mapping."
+  );
+  const warnings = [], seen = /* @__PURE__ */ new Set();
+  const lines = [];
+  for (const [i, row] of data.entries()) {
+    const source = file + "#" + (i + 1);
+    const get = (name) => lookup(row, str(custom[name] ?? name, name, 256, true));
+    const value = get("text"), key = get("id");
+    const id = typeof key === "number" ? String(key) : key || source;
+    if (typeof value !== "string" || !value.trim()) {
+      warnings.push(source + " · no literal text");
+      continue;
+    }
+    const take = get("path"), visual2 = get("visual");
+    const candidate = {
+      id,
+      text: value,
+      source: get("source") ?? source,
+      role: get("role") ?? void 0,
+      scene: get("scene") ?? void 0,
+      kind: get("kind") || "voice",
+      voiceId: get("voiceId") ?? void 0,
+      path: take || null,
+      visual: typeof visual2 === "string" && visual2 ? { path: visual2, kind: visualType(visual2)?.startsWith("video/") ? "animation" : "frame" } : visual2 || void 0
+    };
+    const line = parseLine(candidate);
+    check(!seen.has(line.id), "Duplicate cue id: " + line.id);
+    seen.add(line.id);
+    for (const [kind, path] of [
+      ["audio", line.path],
+      ["visual", line.visual?.path]
+    ]) {
+      if (!path) continue;
+      const info = await stat3(await store.file(path)).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (!info) {
+        warnings.push(source + " · missing " + kind + " " + path);
+        if (kind === "audio") line.path = null;
+        else delete line.visual;
+      }
+    }
+    lines.push(line);
+  }
+  return { plan: { version: 1, project: basename2(store.root), mode: body2.mode ?? "files", lines }, warnings };
+}
+
+// src/renpy.ts
+import { readFile as readFile4, stat as stat4 } from "node:fs/promises";
+import { basename as basename3, extname as extname3 } from "node:path";
 async function renpy(store) {
   const files = await store.scan((p) => p.endsWith(".rpy") || visualType(p) || contentType(p));
   const base = files.some((f) => f.startsWith("game/") && f.endsWith(".rpy")) ? "game/" : "";
@@ -559,16 +854,16 @@ async function renpy(store) {
   };
   for (const path of files) {
     if (path.startsWith(base + "images/") && visualType(path)?.startsWith("image/")) {
-      const name = basename2(path, extname2(path)).toLowerCase();
+      const name = basename3(path, extname3(path)).toLowerCase();
       unique(implicit, name, path);
     }
   }
   let bytes = 0;
   for (const file of scripts) {
     const path = await store.file(file);
-    bytes += (await stat2(path)).size;
+    bytes += (await stat4(path)).size;
     check(bytes < 32 * 1024 * 1024, "Limit Ren’Py discovery to 32 MB of scripts.");
-    const rows = (await readFile2(path, "utf8")).split(/\r?\n/);
+    const rows = (await readFile4(path, "utf8")).split(/\r?\n/);
     blocks.set(file, rows);
     for (const row of rows) {
       const who = row.match(/^define\s+(\w+)\s*=\s*Character\(\s*["']([^"']+)["']/);
@@ -666,13 +961,13 @@ async function renpy(store) {
     }
   }
   if (!lines.length) warnings.push("No literal dialogue found. Inspect scripts and packed assets with the creator.");
-  return { plan: { version: 1, project: basename2(store.root), mode: "files", lines }, warnings };
+  return { plan: { version: 1, project: basename3(store.root), mode: "files", lines }, warnings };
 }
 
 // src/import.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { lstat as lstat2, readFile as readFile3, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import { basename as basename3, extname as extname3 } from "node:path";
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { lstat as lstat2, readFile as readFile5, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { basename as basename4, extname as extname4 } from "node:path";
 var maxImportBytes = 100 * 1024 * 1024;
 function matches(extension, b) {
   const magic = b.toString("latin1", 0, 4);
@@ -697,18 +992,18 @@ function matches(extension, b) {
       return false;
   }
 }
-async function importTake(store, state, fields, name, bytes) {
-  const line = state.lines.find((l) => l.id === fields.id);
+async function importTake(store, state, fields2, name, bytes) {
+  const line = state.lines.find((l) => l.id === fields2.id);
   check(line, "Unknown line.");
-  const extension = extname3(name).toLowerCase();
+  const extension = extname4(name).toLowerCase();
   check(
     bytes.length <= maxImportBytes && matches(extension, bytes),
     "Expected a WAV, MP3, FLAC, M4A, AAC, Ogg, Opus or WebM recording up to 100 MB."
   );
   const take = {
-    path: ".aniwaffle/takes/" + randomUUID2() + extension,
-    label: str(fields.label ?? basename3(name), "label", 256),
-    text: str(fields.text ?? line.text, "text", 5e3, true)
+    path: ".aniwaffle/takes/" + randomUUID3() + extension,
+    label: str(fields2.label ?? basename4(name), "label", 256),
+    text: str(fields2.text ?? line.text, "text", 5e3, true)
   };
   const path = await store.file(take.path, true);
   await writeFile2(path, bytes, { mode: 384, flag: "wx" });
@@ -720,18 +1015,18 @@ async function importTake(store, state, fields, name, bytes) {
   }
   return { id: line.id, take, revision: (await store.load()).revision };
 }
-async function importFile(store, state, fields) {
-  assertRevision(state, fields.revision);
-  const path = str(fields.file, "file", 4096);
+async function importFile(store, state, fields2) {
+  assertRevision(state, fields2.revision);
+  const path = str(fields2.file, "file", 4096);
   const info = await lstat2(path);
   check(info.isFile() && info.size <= maxImportBytes, "Select a regular audio file up to 100 MB.");
-  return importTake(store, state, fields, basename3(path), await readFile3(path));
+  return importTake(store, state, fields2, basename4(path), await readFile5(path));
 }
 
 // src/changes.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { extname as extname4 } from "node:path";
-import { stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { extname as extname5 } from "node:path";
+import { stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
 function target(path) {
   check(
     !path.toLowerCase().startsWith(".aniwaffle/"),
@@ -780,7 +1075,7 @@ function plan(project) {
     );
     guard(choice.path, choice.take);
     check(
-      extname4(choice.path).toLowerCase() === extname4(choice.take).toLowerCase(),
+      extname5(choice.path).toLowerCase() === extname5(choice.take).toLowerCase(),
       "Different containers. Ask your agent to convert the take to match " + choice.path + " first."
     );
     return {
@@ -816,7 +1111,7 @@ async function restorePlan(store, project) {
   check(changes.length, "All originals are already restored.");
   return changes;
 }
-var backup = (run2, i, path) => ".aniwaffle/backups/" + run2 + "/" + i + extname4(path);
+var backup = (run2, i, path) => ".aniwaffle/backups/" + run2 + "/" + i + extname5(path);
 async function verify(store, change) {
   const before = await store.bytes(change.path);
   const after = await store.bytes(change.take);
@@ -826,12 +1121,12 @@ async function verify(store, change) {
 async function changeFiles(store, undo, confirm) {
   const project = await store.load();
   const files = undo ? await restorePlan(store, project) : plan(project);
-  const action = undo ? "undo" : "apply";
-  const fingerprint = revision({ action, files, revision: project.revision });
+  const action2 = undo ? "undo" : "apply";
+  const fingerprint = revision({ action: action2, files, revision: project.revision });
   for (const file of files) await verify(store, file);
-  if (confirm === void 0) return { action, files, confirm: fingerprint, preview: true };
+  if (confirm === void 0) return { action: action2, files, confirm: fingerprint, preview: true };
   check(confirm === fingerprint, "Plan changed. Preview it again.");
-  const run2 = randomUUID3();
+  const run2 = randomUUID4();
   const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }));
   if (!undo) {
     for (const [i, file] of files.entries()) {
@@ -842,7 +1137,7 @@ async function changeFiles(store, undo, confirm) {
   }
   for (const file of files) {
     const { after } = await verify(store, file);
-    const mode = (await stat3(await store.file(file.path))).mode & 511;
+    const mode = (await stat5(await store.file(file.path))).mode & 511;
     await store.replace(file.path, after, mode);
   }
   await store.write(history, { run: run2, files: journal, state: undo ? "undone" : "applied" });
@@ -859,12 +1154,12 @@ async function changeFiles(store, undo, confirm) {
         })
       });
   }
-  return { action, files, preview: false };
+  return { action: action2, files, preview: false };
 }
 
 // src/server.ts
 import { randomBytes } from "node:crypto";
-import { readFile as readFile4, rename as rename2, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { readFile as readFile6, rename as rename2, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join2 } from "node:path";
 import { createServer } from "node:http";
 
@@ -875,20 +1170,20 @@ function isTheme(value) {
 }
 
 // src/speech.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { setTimeout as delay2 } from "node:timers/promises";
 async function catalog(api) {
   const result = record(await api.run("voices list", {}));
   return list(result.voices, "voices").map(record).filter((v) => v.enabled !== false).map((v) => ({ id: str(v.id, "voice id", 256), label: str(v.label, "label", 256) }));
 }
-async function design(api, action, input) {
-  if (!api.designSupported && action === "capabilities") return { available: false, languages: [] };
+async function design(api, action2, input) {
+  if (!api.designSupported && action2 === "capabilities") return { available: false, languages: [] };
   check(api.designSupported, "Voice Design is unavailable with this CLI.");
-  if (action === "capabilities") return api.run("voices design-capabilities", {});
-  if (action === "design") return api.run("voices design", { language: input.language, description: input.description });
+  if (action2 === "capabilities") return api.run("voices design-capabilities", {});
+  if (action2 === "design") return api.run("voices design", { language: input.language, description: input.description });
   const draftId = str(input.draftId, "draftId", 40);
-  if (action === "save") return api.run("voices save-design", { draftId, name: input.name });
-  if (action === "status") return api.run("voices design-status", { draftId });
+  if (action2 === "save") return api.run("voices save-design", { draftId, name: input.name });
+  if (action2 === "status") return api.run("voices design-status", { draftId });
   throw new Error("Unknown design action.");
 }
 async function generate(api, store, project, input) {
@@ -899,7 +1194,7 @@ async function generate(api, store, project, input) {
   check(!draftId || api.designSupported, "Voice Design is unavailable with this CLI.");
   const text = str(input.text ?? line.text, "text", draftId ? 80 : 5e3);
   const voiceId = draftId ? void 0 : str(input.voiceId ?? line.voiceId, "voiceId", 256);
-  const path = ".aniwaffle/takes/" + randomUUID4() + ".wav";
+  const path = ".aniwaffle/takes/" + randomUUID5() + ".wav";
   const output = await store.file(path, true);
   let info;
   try {
@@ -926,7 +1221,7 @@ async function generate(api, store, project, input) {
   }
   const take = { path, text, voiceId, label: voiceId || "Voice Design · " + draftId.slice(-6) };
   for (const wait of [0, 60, 180, 450]) {
-    if (wait) await delay(wait);
+    if (wait) await delay2(wait);
     try {
       await store.saveTake(line, take, project.revision);
       return {
@@ -983,13 +1278,13 @@ function send(res, status, data, type = "application/json") {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "Cross-Origin-Resource-Policy": "same-origin",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; media-src blob:; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
   });
   res.end(type === "application/json" ? JSON.stringify(data) : data);
 }
 var html = (theme) => '<!doctype html><html data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
 async function readTheme(config) {
-  const saved = config && await readFile4(join2(config, "theme"), "utf8").catch(() => null);
+  const saved = config && await readFile6(join2(config, "theme"), "utf8").catch(() => null);
   return isTheme(saved) ? saved : "system";
 }
 async function saveTheme(config, theme) {
@@ -1001,7 +1296,13 @@ async function saveTheme(config, theme) {
     await rm3(tmp, { force: true });
   }
 }
-async function serveStudio(store, api, config) {
+async function serveStudio(store, api, config, enablePlaytest = false) {
+  const game = enablePlaytest ? await loadGame(store) : null;
+  let pending;
+  const clear = () => {
+    clearTimeout(pending?.timer);
+    pending = void 0;
+  };
   const token = randomBytes(32).toString("hex");
   let busy = false;
   let origin = "";
@@ -1027,9 +1328,21 @@ async function serveStudio(store, api, config) {
     if (req.method === "GET" && path === "/")
       return send(res, 200, html(await readTheme(config)), "text/html; charset=utf-8");
     if (req.method === "GET" && (path === "/studio.js" || path === "/studio.css")) {
-      const script = path === "/studio.js";
-      const file = script ? new URL("../assets/studio-ui.js", import.meta.url) : new URL("../assets/studio-ui.css", import.meta.url);
-      return send(res, 200, await readFile4(file), script ? "text/javascript" : "text/css");
+      const script2 = path === "/studio.js";
+      const file = script2 ? new URL("../assets/studio-ui.js", import.meta.url) : new URL("../assets/studio-ui.css", import.meta.url);
+      return send(res, 200, await readFile6(file), script2 ? "text/javascript" : "text/css");
+    }
+    if (req.method === "GET" && pending && path === pending.path) {
+      const snapshot = pending.html;
+      clear();
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: data:; font-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+      });
+      return res.end(snapshot);
     }
     if (req.headers.authorization !== "Bearer " + token)
       return send(res, 401, { error: "Open the private link from the CLI." });
@@ -1038,7 +1351,12 @@ async function serveStudio(store, api, config) {
     if (req.method === "POST" && (req.headers.origin !== origin || !(upload ? type.startsWith("multipart/form-data;") : type === "application/json")))
       return send(res, 403, { error: "Expected a same-origin request." });
     if (req.method === "GET" && path === "/api/session")
-      return send(res, 200, { pid: process.pid, origin: api?.apiOrigin ?? null, workspace: api?.organizationId });
+      return send(res, 200, {
+        pid: process.pid,
+        playtest: !!game,
+        origin: api?.apiOrigin ?? null,
+        workspace: api?.organizationId
+      });
     if (req.method === "POST" && path === "/api/theme" && config) {
       const { theme } = await body(req, false);
       check(isTheme(theme), "Invalid theme.");
@@ -1052,10 +1370,13 @@ async function serveStudio(store, api, config) {
       return;
     }
     const state = await refresh(url.searchParams.has("refresh"));
+    if (req.method === "GET" && path === "/api/handoff")
+      return send(res, 200, await currentRequest(store, state.revision));
     if (req.method === "GET" && path === "/api/state") {
       if (url.searchParams.get("revision") === state.revision) return send(res, 204, null);
       return send(res, 200, {
         ...state,
+        playtest: !!game,
         designSupported: api?.designSupported ?? false,
         origin: api?.apiOrigin ?? null,
         workspace: api?.organizationId
@@ -1082,6 +1403,15 @@ async function serveStudio(store, api, config) {
       return send(res, 409, { error: "Project changed. Refresh before continuing." });
     busy = true;
     try {
+      if (path === "/api/handoff") return send(res, 200, await requestAgent(store, state.revision, data.action));
+      if (path === "/api/playtest") {
+        check(game, "No playtest prepared. Ask the agent for a game copy.");
+        const html2 = await playtest(store, state.revision, game);
+        const url2 = "/playtest/" + randomBytes(32).toString("hex");
+        clear();
+        pending = { path: url2, html: html2, timer: setTimeout(clear, 6e4).unref() };
+        return send(res, 200, { url: url2 });
+      }
       if (upload && Buffer.isBuffer(data.bytes))
         return send(res, 200, await importTake(store, state, data, str(data.name, "name", 256), data.bytes));
       if (path === "/api/script") {
@@ -1120,6 +1450,7 @@ async function serveStudio(store, api, config) {
       });
     });
   });
+  server.once("close", clear);
   await new Promise((ok, fail) => {
     server.once("error", fail);
     server.listen(0, "127.0.0.1", ok);
@@ -1133,7 +1464,11 @@ async function serveStudio(store, api, config) {
 // src/commands.ts
 var inputs = {
   doctor: [],
+  wait: ["timeout"],
+  reply: ["id", "revision", "message"],
   renpy: [],
+  discover: [],
+  map: ["file", "fields", "rows", "mode"],
   serve: [],
   start: [],
   status: [],
@@ -1151,7 +1486,7 @@ var inputs = {
 };
 var studioCommands = Object.keys(inputs);
 async function session(file, stop = false) {
-  const url = await readFile5(file, "utf8").catch((e) => {
+  const url = await readFile7(file, "utf8").catch((e) => {
     if (e.code !== "ENOENT") throw e;
     return null;
   });
@@ -1165,7 +1500,10 @@ async function session(file, stop = false) {
   }).catch(() => null);
   if (!response || response.status === 401 || response.status === 404) return null;
   if (!response.ok) throw new Error("Studio is busy. Finish the current operation first.");
-  return { ...await response.json(), url };
+  return {
+    ...await response.json(),
+    url
+  };
 }
 async function background(root, options) {
   const { api } = options;
@@ -1175,6 +1513,7 @@ async function background(root, options) {
     root,
     "--json",
     "--no-open",
+    ...options.playtest ? ["--playtest"] : [],
     ...api ? ["--online", "--origin", api.apiOrigin] : ["--offline"],
     ...api?.organizationId ? ["--org", api.organizationId] : []
   ];
@@ -1221,7 +1560,7 @@ async function run(command, body2, opts) {
     const existing = await session(file);
     if (existing) {
       check(
-        existing.origin === (opts.api?.apiOrigin ?? null) && existing.workspace === opts.api?.organizationId,
+        !!existing.playtest === !!opts.playtest && existing.origin === (opts.api?.apiOrigin ?? null) && existing.workspace === opts.api?.organizationId,
         "Studio is already open with different connection settings. Run studio.mjs stop before switching."
       );
       opts.open?.(existing.url);
@@ -1229,11 +1568,12 @@ async function run(command, body2, opts) {
     }
     if (command === "start") {
       await store.load();
+      if (opts.playtest) await loadGame(store);
       const active = await background(store.root, opts);
       opts.open?.(active.url);
       return { ...active, running: true, reused: false };
     }
-    const server = await serveStudio(store, opts.api, opts.config);
+    const server = await serveStudio(store, opts.api, opts.config, opts.playtest);
     let stop;
     const signal = new Promise((done) => {
       stop = done;
@@ -1255,7 +1595,7 @@ async function run(command, body2, opts) {
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
       await server.close();
-      if (await readFile5(file, "utf8").catch(() => null) === server.url) await rm4(file, { force: true });
+      if (await readFile7(file, "utf8").catch(() => null) === server.url) await rm4(file, { force: true });
     }
     return { stopped: true };
   }
@@ -1263,8 +1603,12 @@ async function run(command, body2, opts) {
     const work = () => changeFiles(store, command === "undo", body2.confirm);
     return body2.confirm === void 0 ? work() : store.mutate(work);
   }
+  if (command === "wait") return waitForAgent(store, body2.timeout);
+  if (command === "reply") return reply(store, body2);
   if (command === "init") return store.init(body2);
   if (command === "edit") return store.edit(body2.revision, body2.changes);
+  if (command === "discover") return discover(store);
+  if (command === "map") return mapScript(store, body2);
   if (command === "renpy") return renpy(store);
   if (command === "scan") return store.inventory();
   const state = await store.load();
@@ -1316,9 +1660,14 @@ node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input 
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
 serve       Serve in the foreground. Both modes default to offline. Use --online for synthesis.
+            Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
+wait        Read a local preview request and verified choices. Optional -f timeout=30
+reply       Answer the current request with id, revision and message
 status      Get the current local session
 stop        Close the session for this project
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
+discover    Detect engine clues and sample audio, visuals, scripts and archives
+map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
 scan        Inventory loose audio without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
@@ -1332,7 +1681,7 @@ apply       Preview loose-file replacements. Confirm using -f confirm=HASH
 undo        Preview restoration of the last batch. Confirm using -f confirm=HASH
 
 Speech uses the signed-in aniwaffle CLI. Use --org ID to pin a workspace. Generation can use credits.
-No project scripts are executed. No subcommand reads stdin. See SKILL.md for the manifest contract.`;
+No game scripts run in Node. No subcommand reads stdin. See SKILL.md for the manifest contract.`;
 function openUrl(url) {
   const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]] : ["xdg-open", [url]];
   const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
@@ -1362,6 +1711,7 @@ async function runCli({
         json: { type: "boolean" },
         offline: { type: "boolean" },
         online: { type: "boolean" },
+        playtest: { type: "boolean" },
         "no-open": { type: "boolean" },
         help: { type: "boolean", short: "h" }
       }
@@ -1373,11 +1723,12 @@ async function runCli({
     }
     check(positionals.length === 1 && studioCommands.includes(cmd), "Unknown command. Run studio.mjs --help.");
     const session2 = cmd === "start" || cmd === "serve";
+    check(!v.playtest || session2, "--playtest requires start or serve.");
     check(!v.online || session2 || cmd === "generate", "Use --online with start or serve.");
     check(!v.offline || !v.online && cmd !== "generate" && cmd !== "doctor", "Conflicting offline options.");
     check(!v["no-open"] || session2, "--no-open requires start or serve.");
     const raw = v.input ?? "{}";
-    const body2 = record(JSON.parse(raw.startsWith("@") ? await readFile6(raw.slice(1), "utf8") : raw));
+    const body2 = record(JSON.parse(raw.startsWith("@") ? await readFile8(raw.slice(1), "utf8") : raw));
     for (const field of v.field ?? []) {
       const pos = field.indexOf("="), key = field.slice(0, pos), value = field.slice(pos + 1);
       check(
@@ -1399,6 +1750,7 @@ async function runCli({
     result(
       await runStudio(cmd, body2, {
         dir: v.dir,
+        playtest: v.playtest,
         env,
         config: join4(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio"),
         api,
