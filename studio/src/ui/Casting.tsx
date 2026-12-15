@@ -1,3 +1,4 @@
+import { soundStatus } from './library'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { CastMember, Line, Voice, StudioState, Take } from '../types'
 import { CompareBar, Star, useCollection, useCompare } from './Compare'
@@ -224,7 +225,7 @@ export function Casting({
             <h1>{role}</h1>
             <span className={'status' + (member?.voiceId ? ' ready' : '')}>
               {member?.voiceId && <Icon name="sound" />}
-              {member?.label || member?.voiceId || t('uncast')}
+              {member?.voiceId ? member.label || member.voiceId : t(soundStatus([line]))}
             </span>
           </div>
           <div className="line promptHead">

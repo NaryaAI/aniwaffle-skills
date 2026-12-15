@@ -32,6 +32,7 @@ export interface Line {
   used?: string[]
   rounds?: Round[]
   originalText?: string
+  translations?: Record<string, string>
   auditions: Take[]
   id: string
   path: string | null

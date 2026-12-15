@@ -26,11 +26,9 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
   const chosen = versions.find((v) => v.path === choice?.take && choice.path === line.path)
   const starred = new Set(line.favorites)
   const used = new Set(line.used)
-  const collection = useCollection(
-    (line.rounds ?? []).filter((r) => r.mode === 'takes'),
-    !!(chosen || starred.size || used.size) && !auto,
-    roundKey,
-  )
+  const rounds = (line.rounds ?? []).filter((r) => r.mode === 'takes')
+  const simple = versions.length <= 3 && !rounds.length
+  const collection = useCollection(rounds, !simple && !!(chosen || starred.size || used.size) && !auto, roundKey)
   const { round, group, stars, limit, more } = collection
   const filtered = (
     round ? round.paths.map((path) => line.takes.find((t) => t.path === path)).filter((t): t is Take => !!t) : versions
@@ -45,10 +43,10 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
   const advanceOnly = chosen && (!last || chosen === intended)
   const previous = useRef(choice?.take)
   useEffect(() => {
-    if (auto) collection.select('all')
-  }, [auto])
+    if (auto || simple) collection.select('all')
+  }, [auto, simple])
   useEffect(() => {
-    if (choice?.take && choice.take !== previous.current) collection.select('saved')
+    if (choice?.take && choice.take !== previous.current && !simple) collection.select('saved')
     previous.current = choice?.take
   }, [choice?.take])
 
@@ -57,6 +55,10 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
     const hash = hashes.get(take.path)
     if (hash && (line.path === null || original)) return { originalSha256: original ?? null, takeSha256: hash }
   }
+  const swap = against(
+    chosen?.path ?? line.path ?? undefined,
+    shown.map((t) => t.path),
+  )
   const prior = chosen && reviewed(chosen)
   const stale =
     choice &&
@@ -80,27 +82,27 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
           {t('recordings')}
           <em>{line.takes.length + Number(!!line.path)}</em>
         </h2>
-        {paths.length > 1 && (
-          <button
-            className="link compare"
-            disabled={!pair && !paths.every((path) => hashes.get(path))}
-            onClick={() => listenAll(paths)}
-          >
-            <Icon name="headphones" />
-            {t(pair ? 'stop' : 'listenAll')} · {paths.length}
-          </button>
-        )}
-      </div>
-      {versions.length > 0 && (
-        <CompareBar
-          t={t}
-          against={against(
-            chosen?.path,
-            shown.map((t) => t.path),
+        <div className="tools">
+          {simple && swap && (
+            <button className="link against" onClick={swap.play}>
+              <Icon name="swap" />
+              {t(swap.reference ? 'swapAudio' : 'hearOther')}
+            </button>
           )}
-          collection={collection}
-          stop={changeView}
-        />
+          {paths.length > 1 && (
+            <button
+              className="link compare"
+              disabled={!pair && !paths.every((path) => hashes.get(path))}
+              onClick={() => listenAll(paths)}
+            >
+              <Icon name="headphones" />
+              {t(pair ? 'stop' : 'listenAll')} · {paths.length}
+            </button>
+          )}
+        </div>
+      </div>
+      {!simple && (
+        <CompareBar original={!chosen && !!line.path} t={t} against={swap} collection={collection} stop={changeView} />
       )}
       {(error || stale) && <p className="warning">{t(error ? 'badAudio' : 'stale')}</p>}
       <div className="takes">
@@ -117,7 +119,7 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
             >
               <div className="trackName" title={line.path}>
                 <b>{t('original')}</b>
-                <span>{line.path.split('/').pop()}</span>
+                <span>{t('originalKept')}</span>
               </div>
             </Track>
           </div>
@@ -176,13 +178,14 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
               </button>
             </div>
             {take.text !== text && (
-              <span className="prior">
-                {t('otherText')} · {take.text}
+              <span className="prior" title={t('otherText')}>
+                {take.text}
               </span>
             )}
           </div>
         ))}
       </div>
+
       {!shown.length && versions.length > Number(!!chosen) && <p className="muted">{t('savedEmpty')}</p>}
       {filtered.length > limit && (
         <button

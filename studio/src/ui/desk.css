@@ -1,0 +1,518 @@
+/* Keep the scene and the current line together. Casting is optional. */
+.stage {
+  grid-template-columns: minmax(0, 1.28fr) minmax(288px, 1fr);
+  align-items: start;
+}
+.monitor {
+  align-self: center;
+  width: 100%;
+}
+.screen:not(:fullscreen) {
+  min-height: 185px;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.screen:not(:fullscreen) > img {
+  aspect-ratio: 16 / 9;
+}
+.scriptPane,
+.editorField {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.scriptPane {
+  gap: 13px;
+  align-self: stretch;
+}
+.scriptHead,
+.dubActions,
+.saveRow,
+.lineOptions,
+.missingScene,
+.pickHeader,
+.roundHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scriptHead {
+  min-height: 29px;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 650;
+}
+.scriptLanguage {
+  max-width: 55%;
+  padding: 4px 7px;
+  border: 1px solid var(--border2);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--blue);
+  font-size: 13px;
+  cursor: pointer;
+}
+.editorField {
+  flex: 1;
+  border: 1px solid var(--border2);
+  border-radius: 11px;
+  background: var(--sidebar);
+}
+.editorField:focus-within {
+  border-color: var(--accentBlue);
+  box-shadow: 0 0 0 3px var(--soft);
+}
+.editorField textarea {
+  width: 100%;
+  min-height: 105px;
+  max-height: 310px;
+  flex: 1 0 auto;
+  resize: vertical;
+  border: none;
+  border-radius: inherit;
+  padding: 13px 15px;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1.7;
+  outline: none;
+}
+.scriptPane small,
+.sourceInfo {
+  color: var(--dim);
+  font-size: 13px;
+}
+.saveRow {
+  justify-content: flex-end;
+  padding: 6px 10px;
+}
+.saveRow .link {
+  padding: 4px;
+}
+.saveRow .link:first-child {
+  color: var(--dim);
+}
+.editorField small {
+  color: var(--positive);
+  padding: 5px 13px;
+  text-align: right;
+}
+.dubActions button {
+  flex: 1;
+  height: 46px;
+  padding-inline: 12px;
+}
+.dubActions .redub {
+  flex-grow: 1.35;
+  font-size: 15px;
+}
+.dubActions .redub svg {
+  width: 20px;
+  height: 20px;
+}
+.scriptPane .keep {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lineOptions {
+  justify-content: space-between;
+}
+.lineOptions .voiceControl {
+  color: var(--dim);
+  font-weight: 500;
+  background: none;
+  padding-inline: 5px;
+}
+.lineOptions .voiceControl:hover {
+  color: var(--blue);
+  background: var(--wash);
+}
+.sourceInfo summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 5px;
+  color: var(--dim);
+}
+.sourceInfo summary::-webkit-details-marker {
+  display: none;
+}
+.sourceInfo[open] summary,
+.sourceInfo summary:hover {
+  color: var(--blue);
+}
+.sourceInfo > div {
+  position: absolute;
+  z-index: 3;
+  top: 38px;
+  left: 0;
+  padding: 15px;
+  border-radius: 10px;
+  border: 1px solid var(--stroke);
+  box-shadow: 0 5px 18px #0b1f4b20;
+  width: min(420px, 100%);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.sourceInfo p {
+  margin-top: 6px;
+}
+.originalText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sourceTransport {
+  --tone: #94bbff;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 11px 15px;
+  background: #121d35;
+}
+.sourceTransport .scenePlay {
+  width: 34px;
+  height: 34px;
+  color: #152445;
+  background: white;
+}
+.sourceTransport .scenePlay:hover {
+  background: #b9d2ff;
+}
+.sourceTransport time,
+.sourceTransport a,
+.sourceTransport .sceneReplay {
+  color: #d7e5ff;
+}
+.sourceTransport b {
+  font-size: 13px;
+}
+.sourceTransport .wave {
+  --ink: #fff;
+  height: 28px;
+  color: #a4c3ff;
+}
+.sourceTransport .wave svg {
+  width: 100%;
+  height: 100%;
+}
+.sourceTransport :is(a, button):hover {
+  color: var(--tone);
+}
+.sourceTransport .scenePlay:hover {
+  color: #101e3f;
+}
+.sourceTransport :is(a, .sceneReplay) svg {
+  width: 16px;
+  height: 16px;
+}
+.missingScene {
+  color: #c8d7ef;
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.fixScene {
+  color: white;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: #314267;
+  margin-left: auto;
+}
+.fixScene:hover {
+  background: #305fe7;
+}
+.roundHeading {
+  gap: 2px 12px;
+}
+.pickHeader strong {
+  margin-right: auto;
+}
+.roundDialog .voiceChoices {
+  display: grid;
+  gap: 5px;
+  max-height: clamp(138px, 25dvh, 260px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.voicePick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  cursor: pointer;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+}
+.voicePick:hover {
+  background: var(--wash);
+}
+.voicePick:has(:checked) {
+  background: var(--soft);
+  border-color: var(--edge);
+}
+.voicePick span {
+  flex: 1;
+  color: var(--ink);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.voicePick svg {
+  color: #c48922;
+  fill: currentColor;
+}
+.roundDialog .voicePick input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.manualID {
+  align-self: flex-start;
+}
+.countRow .tools {
+  gap: 5px;
+}
+.roundDialog > .tools {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: 10px;
+  margin-block: -7px -10px;
+}
+.roundDialog .confirmRound {
+  flex-grow: 1;
+}
+@media (max-width: 920px) {
+  .scriptPane {
+    gap: 9px;
+  }
+  .editorField textarea {
+    font-size: 16px;
+    min-height: 84px;
+    padding: 8px 12px;
+  }
+  .dubActions button {
+    padding-inline: 8px;
+    height: 42px;
+  }
+  .dubActions .redub {
+    font-size: 14px;
+  }
+}
+/* Keep the picture and the active line in view while browsing long lists. */
+@media (min-width: 921px) {
+  html[data-view='file'] body {
+    padding: 0;
+  }
+  html[data-view='file'] #app {
+    --gutter: clamp(246px, 21vw, 320px);
+    --frame: clamp(22px, 2.6vw, 54px);
+    max-width: 1920px;
+    border: 0;
+    border-radius: 0;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    height: 62px;
+    padding: 0 22px;
+  }
+  .brand {
+    flex: 0 0 calc(var(--gutter) - 22px);
+  }
+  .shell {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  aside {
+    padding: 20px 14px 12px;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: max(440px, calc(100dvh - 96px));
+  }
+  .project {
+    padding-bottom: 15px;
+  }
+  .project .line b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 15px;
+  }
+  .project .summary {
+    margin: 6px 0 0;
+  }
+  html[data-view='file'] .castList {
+    max-height: none;
+    flex: 1;
+  }
+  .castGroup .actor {
+    padding-block: 8px;
+  }
+  .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 25%;
+    inset: 0;
+  }
+  .actor .avatar,
+  .deskTop .avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .cue {
+    padding: 9px 12px;
+    font-size: 14px;
+  }
+  .cue[aria-current='true'] {
+    border-radius: 5px;
+    background: var(--soft);
+    color: var(--blue);
+    box-shadow: inset 3px 0 var(--accentBlue);
+    font-weight: 620;
+  }
+  .castList .actor[aria-expanded='true'] {
+    background: transparent;
+    color: var(--ink);
+  }
+  main {
+    padding-block: 17px;
+  }
+  .desk {
+    max-width: 1300px;
+    margin-inline: auto;
+  }
+  .deskTop {
+    gap: 9px;
+    margin-bottom: 15px;
+  }
+  .deskTop h1 {
+    font-size: 20px;
+  }
+  .deskTop .step {
+    gap: 12px;
+  }
+  .step span {
+    white-space: nowrap;
+  }
+  .stage {
+    align-items: stretch;
+    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+    gap: clamp(18px, 2vw, 33px);
+  }
+  .monitor {
+    align-self: start;
+  }
+  .screen:not(:fullscreen) :is(img, video) {
+    max-height: clamp(230px, 40dvh, 410px);
+  }
+  .scriptPane {
+    gap: 10px;
+    padding: 2px 0;
+  }
+  .editorField textarea {
+    min-height: 80px;
+    font-size: 18px;
+  }
+  .desk .sectionHead {
+    margin: 9px 0 8px;
+  }
+  .performances {
+    margin-top: 14px;
+  }
+  .performances .record {
+    padding: 7px 14px;
+    border-radius: 9px;
+    gap: 13px;
+  }
+
+  .performances .takes {
+    gap: 6px;
+    align-content: start;
+  }
+  .performances .prior {
+    margin-block: 4px;
+    overflow-wrap: anywhere;
+  }
+  .performances .commit {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  .performances .advance {
+    font-size: 13px;
+    min-height: 36px;
+    height: 36px;
+    box-shadow: none;
+    background: var(--soft);
+    color: var(--blue);
+  }
+  .performances .advance:hover:enabled {
+    background: var(--accentBlue);
+    color: var(--onBlue);
+  }
+  .performances .compareBar {
+    margin: 0 0 7px;
+  }
+  .performances .compareBar button,
+  .performances .oldRounds {
+    min-height: 30px;
+    padding-block: 5px;
+  }
+  .desk[data-recordings='true'] .screen:not(:fullscreen) :is(img, video) {
+    max-height: clamp(190px, 31dvh, 340px);
+  }
+  .desk .stage {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface);
+    box-shadow: 0 9px 0 var(--surface);
+  }
+  .desk .stage:has(:fullscreen) {
+    position: static;
+  }
+  footer {
+    padding-block: 8px;
+  }
+  .performances .sectionHead .tools {
+    flex-wrap: wrap;
+  }
+  .performances .record .trackName b {
+    font-size: 13px;
+  }
+  .performances .takeGroup .prior {
+    margin-left: 54px;
+    font-size: 11px;
+  }
+  .desk .stage .scriptPane {
+    gap: 8px;
+  }
+  .scriptPane .editorField textarea {
+    line-height: 1.62;
+  }
+}
+
+.localSample {
+  padding: 9px 3px;
+  border-bottom: 1px solid var(--stroke);
+}
+.localSample b {
+  white-space: nowrap;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.localSample .reuseSample {
+  color: var(--blue);
+  height: 34px;
+  font-size: 13px;
+}

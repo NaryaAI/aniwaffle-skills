@@ -56,12 +56,14 @@ export function CompareBar({
   t,
   collection,
   casting = false,
+  original = false,
   against,
   stop,
 }: {
   t: Translate
   collection: ReturnType<typeof useCollection>
   casting?: boolean
+  original?: boolean
   against?: { reference: boolean; play: () => void }
   stop: () => void
 }) {
@@ -109,7 +111,7 @@ export function CompareBar({
       {against && (
         <button className="against" onClick={against.play}>
           <Icon name="swap" />
-          {t(against.reference ? (casting ? 'hearDefault' : 'hearChosen') : 'hearOther')}
+          {t(against.reference ? (casting ? 'hearDefault' : original ? 'swapAudio' : 'hearChosen') : 'hearOther')}
         </button>
       )}
       <button

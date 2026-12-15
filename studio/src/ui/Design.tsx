@@ -7,6 +7,7 @@ import { post } from './api'
 
 interface Options {
   line: Line
+  casting: boolean
   text: string
   revision: string
   connection?: number
@@ -16,7 +17,7 @@ interface Options {
   onVoice: (id: string, name: string, sample: Take, expected: string) => Promise<void>
   close: () => void
 }
-export function Design({ line, text, revision, connection, workspace, t, onTake, onVoice, close }: Options) {
+export function Design({ casting, line, text, revision, connection, workspace, t, onTake, onVoice, close }: Options) {
   // A project refresh must not silently retarget a design that is still being saved.
   const [reviewed] = useState({ connection, workspace })
   const [expected, advance] = useState(revision)
@@ -66,7 +67,7 @@ export function Design({ line, text, revision, connection, workspace, t, onTake,
         connection: reviewed.connection,
         id: line.id,
         draftId: d.draftId,
-        audition: !!role,
+        audition: casting,
         text: sample,
         confirm: true,
       })
@@ -172,11 +173,10 @@ export function Design({ line, text, revision, connection, workspace, t, onTake,
                   onClick={() =>
                     task(async () => {
                       await onVoice(draft.voiceId!, name, take, expected)
-                      close()
                     })
                   }
                 >
-                  {t(role ? 'ready' : 'onlyLine')}
+                  {t(casting ? 'ready' : 'useOnce')}
                 </button>
               )}
               {['failed', 'deleted'].includes(draft.state) && <p role="alert">{t('failed')}</p>}

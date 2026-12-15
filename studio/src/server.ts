@@ -149,6 +149,7 @@ export async function serveStudio(
         pid: process.pid,
         accountSetup: true,
         rounds: true,
+        redub: true,
         promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,

@@ -13,7 +13,7 @@ Check sign-in as described in [SKILL.md](../SKILL.md) before a long mapping run.
 | Loose recordings | `scan` or `list` | The scan favors voice-specific names. Verify mixed folders and opaque IDs against the dialogue player. |
 | Ren’Py scripts | `renpy` | Resolve IDs, voice callbacks, expressions, translated branches and current scene. |
 | Yarn Spinner | `map -f file=dialogue.yarn` | Literal node lines, speaker prefixes and #line tags only. Review shortcuts, commands, variables and localization tables separately. |
-| JSON, CSV, TSV | `map` with explicit fields | Select one locale. Join actor IDs, localized strings and voice indexes on verified keys. |
+| JSON, CSV, TSV | `map` with explicit fields | Start with the words heard in the original or the active locale. Match other translations, speakers and recordings by verified cue IDs. |
 | RPG Maker | Inspect active map events and common events | Follow Show Text blocks, continuations and plugin voice commands. A portrait is only a hint. |
 | Unity, Godot, Unreal | Inspect serialized dialogue, timelines, resource IDs and localization exports | Resolve engine references to source assets. Use the project's own editor or test scene if available. |
 | Ink or custom scripts | Inspect the compiled dialogue table or export lines and branch IDs | Preserve conditions and branch context. Keep a source reference for dynamic lines. |
@@ -24,14 +24,16 @@ These are investigation routes. Engine detection does not imply an importer, run
 ## Map a table without writing to the game
 
 ```sh
-node "$STUDIO" map --input '{"file":"dialogue.json","rows":"act.lines","fields":{"id":"key","role":"actor.name","text":"locales.ja","scene":"level","path":"audio.file","visual":"movie"}}' --json
+node "$STUDIO" map --input '{"file":"dialogue.json","rows":"act.lines","fields":{"id":"key","role":"actor.name","text":"locales.ja","scene":"level","path":"audio.file","visual":"movie"},"translations":{"ja":"locales.ja","en":"locales.en","zh-Hans":"locales.zh"}}' --json
 node "$STUDIO" map --input '{"file":"exports/dialogue.csv","fields":{"id":"Key","role":"Speaker","text":"en-US"}}' --json
 node "$STUDIO" map --input '{"file":"locales/en.json","rows":""}' --json
 ```
 
 JSON defaults to a top-level array or `lines`. A dictionary uses its keys as fallback IDs and accepts strings or objects. For a root dictionary set `rows` to the empty string. CSV and TSV require a header. Exact field names win over nested dot paths. Unmapped fields use their canonical names. A string visual is inferred as a frame or video. Correct background-only images during review. Project-relative paths must be safe. Use quoted strings for 64-bit IDs and keys with leading zeros. A missing referenced file produces a warning. For mixed tables, map the category with `"fields":{"kind":"event.category"}`. Spoken categories include `voice`, `dialogue`, `dialog`, `speech`, `vo` and `narration`. Review untyped tables for labels, menu entries and effects before initialization. Omit everything except spoken lines. Keep music and effects out of both the plan and the recording review. An absent recording has `path: null`. Resolve references before deciding a cue is silent. Missing literal dialogue is skipped with a warning. Fix duplicate IDs and replace positional IDs with durable keys before initialization.
 
-For multiple sources, combine only the reviewed `plan.lines`, disambiguate IDs by story, branch and locale, and use a consistent display name in `role` across chapters. Leave unverified roles empty. Keep original story order and preserve shared files across IDs. Use packed mode for any build requiring an adapter. Validate a sample against actual dialogue and report **mapped / known cues**, missing audio, missing roles, animation, stills and unresolved scenes. When the denominator is unknown, say so. Do not invent totals. See [scene verification](scenes.md).
+Set `fields.text` to the main dialogue field. The separate `translations` object maps each locale to a field name or path. Studio keeps the corresponding nonempty strings on one cue and offers them in **Script language**. For separate language files, join on stable keys. Keep distinct IDs for separate events or recordings. When using `edit` to add languages, merge with existing translations first because the field is replaced as a whole.
+
+For multiple sources, combine only the reviewed `plan.lines`, disambiguate IDs by story and branch, and use a consistent display name in `role` across chapters. Leave unverified roles empty. Keep original story order and preserve shared files across IDs. Use packed mode for any build requiring an adapter. Validate a sample against actual dialogue and report **mapped / known cues**, missing audio, missing roles, animation, stills and unresolved scenes. When the denominator is unknown, say so. Do not invent totals. See [scene verification](scenes.md).
 
 ## Preview and reply through the existing session
 

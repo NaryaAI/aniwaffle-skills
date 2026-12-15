@@ -1,3 +1,4 @@
+import { soundStatus } from './library'
 import { useState } from 'react'
 import type { Line, StudioState } from '../types'
 import { Icon } from './Icons'
@@ -56,13 +57,17 @@ export function Library({
             <Icon name="reload" />
           </button>
         </div>
-        <div className="summary">
-          <span>{t('progress')}</span>
-          <span>
-            {choices.length} / {lines.length} {t('lines')}
-          </span>
-        </div>
-        <progress className="progress" aria-label={t('progress')} value={choices.length} max={lines.length || 1} />
+        {(choices.length > 0 || lines.some((l) => l.takes.length)) && (
+          <>
+            <div className="summary">
+              <span>{t('progress')}</span>
+              <span>
+                {choices.length} / {lines.length} {t('lines')}
+              </span>
+            </div>
+            <progress className="progress" aria-label={t('progress')} value={choices.length} max={lines.length || 1} />
+          </>
+        )}
       </div>
       <div className="listHead line">
         {searching || query ? (
@@ -109,7 +114,7 @@ export function Library({
           <Icon name={searching || query ? 'close' : 'search'} />
         </button>
       </div>
-      {!casting && (
+      {!casting && (choices.length > 0 || filter !== 'all') && (
         <div className="segments filters">
           {(['all', 'unselected', 'selected'] as const).map((f) => (
             <button
@@ -160,15 +165,15 @@ export function Library({
                     <b title={name}>{name}</b>
                     {actors && (
                       <span className={member?.voiceId ? '' : 'empty'}>
-                        {member?.voiceId && <Icon name="sound" />}
-                        {member?.label || member?.voiceId || t('uncast')}
+                        {(member?.voiceId || group.lines.some((l) => l.path)) && <Icon name="sound" />}
+                        {casting && member?.voiceId ? member.label || member.voiceId : t(soundStatus(group.lines))}
                       </span>
                     )}
                   </span>
                   <span className="actorCount">
                     {casting
                       ? group.lines.length + ' ' + t(group.lines.length === 1 ? 'oneLine' : 'lines')
-                      : group.lines.filter((l) => selected.has(l.id)).length + ' / ' + group.lines.length}
+                      : group.lines.length}
                   </span>
                 </button>
               )}

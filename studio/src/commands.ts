@@ -12,7 +12,7 @@ import { discover, mapScript } from './discovery'
 import { renpy } from './renpy'
 import { importFile } from './import'
 import { changeFiles } from './changes'
-import { assertRevision, check, sha, str, StudioProject } from './project'
+import { assertRevision, check, sceneReview, sha, str, StudioProject } from './project'
 import { serveStudio } from './server'
 import { generate, type StudioApi } from './speech'
 
@@ -22,7 +22,7 @@ const inputs: Record<string, string[]> = {
   reply: ['id', 'revision', 'message'],
   renpy: [],
   discover: [],
-  map: ['file', 'fields', 'rows', 'mode'],
+  map: ['file', 'fields', 'rows', 'mode', 'translations'],
   serve: [],
   start: [],
   status: [],
@@ -34,7 +34,7 @@ const inputs: Record<string, string[]> = {
   cast: ['revision', 'role', 'voiceId', 'label', 'preview'],
   keep: ['revision', 'id', 'path'],
   favorite: ['id', 'take', 'role', 'voice', 'enabled', 'revision'],
-  round: ['id', 'voices', 'mode', 'count', 'vary', 'confirm', 'revision'],
+  round: ['id', 'voices', 'voice', 'mode', 'count', 'vary', 'confirm', 'revision'],
   batch: ['role'],
   edit: ['revision', 'changes'],
   list: ['id', 'query', 'offset', 'limit'],
@@ -76,7 +76,7 @@ async function session(file: string, stop = false) {
   return {
     ...((await response.json()) as {
       pid: number
-      rounds?: boolean
+      redub?: boolean
       promptLogin?: boolean
       origin: string | null
       workspace?: string
@@ -146,7 +146,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const existing = await session(file)
     if (existing) {
       check(
-        existing.rounds,
+        existing.redub,
         'A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again.',
       )
       check(
@@ -158,14 +158,14 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
         'Studio is already open with different connection settings. Run studio.mjs stop before switching.',
       )
       opts.open?.(existing.url)
-      return { ...existing, running: true, reused: true }
+      return { ...existing, running: true, reused: true, sceneReview: sceneReview(await store.load()) }
     }
     if (command === 'start') {
-      await store.load()
+      const initial = await store.load()
       if (opts.playtest) await loadGame(store)
       const active = await background(store.root, opts)
       opts.open?.(active.url)
-      return { ...active, running: true, reused: false }
+      return { ...active, running: true, reused: false, sceneReview: sceneReview(initial) }
     }
     const server = await serveStudio(
       store,

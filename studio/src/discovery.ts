@@ -152,6 +152,8 @@ export async function mapScript(store: StudioProject, body: Input) {
   check((await stat(input)).size <= 16 * 1024 * 1024, 'Split script files over 16 MB.')
   const data = readRows(body, (await readFile(input, 'utf8')).replace(/^\uFEFF/, ''), file)
   const custom = record(body.fields ?? {})
+  const locales = Object.entries(record(body.translations ?? {}))
+  check(locales.length <= 64, 'Too many languages.')
   check(
     Object.keys(custom).every((key) => fields.some((f) => f === key)),
     'Unknown field mapping.',
@@ -192,6 +194,14 @@ export async function mapScript(store: StudioProject, body: Input) {
     const candidate = {
       id,
       text: value,
+      translations: locales.length
+        ? Object.fromEntries(
+            locales.flatMap(([locale, key]) => {
+              const translation = lookup(row, str(key, 'translation field', 256))
+              return typeof translation === 'string' && translation.trim() ? [[locale, translation]] : []
+            }),
+          )
+        : undefined,
       source: get('source') ?? source,
       role: get('role') ?? undefined,
       scene: get('scene') ?? undefined,

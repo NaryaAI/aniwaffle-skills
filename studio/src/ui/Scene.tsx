@@ -6,6 +6,7 @@ import { Icon } from './Icons'
 import { Track } from './Track'
 
 interface Props {
+  help: () => void
   lines: Line[]
   line: Line
   t: Translate
@@ -14,7 +15,7 @@ interface Props {
   replay?: { id: string; path: string }
 }
 
-export function Scene({ lines, line, choice, sample, replay, t }: Props) {
+export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
   const [media, setMedia] = useState<{ url: string; video: boolean }>()
   const [failed, setFailed] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -24,6 +25,7 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
   const current = chosen ?? (line.path ? undefined : line.takes.at(-1))
   const audition = !current && !line.path ? sample : undefined
   const target = current?.path ?? line.path ?? audition?.path
+  const originalOnly = !!line.path && !line.takes.length
   const [playing, setPlaying] = useState('')
   const [paused, setPaused] = useState(true)
   const [waiting, setWaiting] = useState(false)
@@ -148,7 +150,7 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
       a.removeEventListener('loadeddata', update)
       a.removeEventListener('error', update)
     }
-  }, [target, audition?.path])
+  }, [target, audition?.path, originalOnly])
   useEffect(() => {
     const clip = video.current
     if (!clip) return
@@ -242,7 +244,14 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
         </>
       ) : (
         <div className="script">
-          <small>{failed ? t('missingMedia') : t('noFrame')}</small>
+          <div className="missingScene">
+            <Icon name="film" />
+            <span>{failed ? t('missingMedia') : t('missingScene')}</span>
+            <button className="fixScene" onClick={help}>
+              {t('sceneHelp')}
+              <Icon name="next" />
+            </button>
+          </div>
           {lines.slice(Math.max(0, i - 1), i + 2).map((c) => (
             <p key={c.id} className={c === line ? 'now' : ''}>
               <b>{c.role || c.id}</b> {c.text || c.path}
@@ -255,23 +264,40 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
           <Track key={audition.path} id={line.id} path={audition.path} track="b" t={t} />
         </div>
       )}
-      {(target || visual) && (
-        <div className="sceneBar">
-          <button className="scenePlay" disabled={!playable} onClick={() => play()} aria-pressed={active}>
-            <Icon name={active ? 'pause' : 'play'} />
-            {t(active ? 'pause' : target ? 'previewScene' : 'watchScene')}
-          </button>
-          <span title={label}>{bad ? t('badAudio') : label}</span>
+      {originalOnly && line.path ? (
+        <div className="original sourceTransport">
+          <Track scene id={line.id} path={line.path} track="a" t={t} title={t('original')}>
+            <b>{t('original')}</b>
+          </Track>
           <button
             className="sceneReplay"
-            disabled={!playable}
             onClick={() => play(true)}
+            disabled={!playable}
             title={t('replayScene')}
             aria-label={t('replayScene')}
           >
             <Icon name="reload" />
           </button>
         </div>
+      ) : (
+        (target || visual) && (
+          <div className="sceneBar">
+            <button className="scenePlay" disabled={!playable} onClick={() => play()} aria-pressed={active}>
+              <Icon name={active ? 'pause' : 'play'} />
+              {t(active ? 'pause' : target ? 'previewScene' : 'watchScene')}
+            </button>
+            <span title={label}>{bad ? t('badAudio') : label}</span>
+            <button
+              className="sceneReplay"
+              disabled={!playable}
+              onClick={() => play(true)}
+              title={t('replayScene')}
+              aria-label={t('replayScene')}
+            >
+              <Icon name="reload" />
+            </button>
+          </div>
+        )
       )}
     </div>
   )

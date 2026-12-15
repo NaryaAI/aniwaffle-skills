@@ -22,11 +22,11 @@ stop        Close the session for this project
 account     Check sign-in and workspace without starting a login or returning credentials
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
 discover    Detect engine clues and sample dialogue assets, visuals, scripts and archives
-map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
+map         Propose lines from Yarn, JSON, CSV or TSV with field mappings and translations
 scan        Find likely dialogue clips without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
-check       Validate the project, recordings and scene files
+check       Validate recordings and scenes. See sceneReview for missing cue IDs and next steps
 list        Read lines and revision. Filter with id, query, offset, limit
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
 round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md

@@ -1,6 +1,12 @@
 # Link dialogue to what the player sees
 
-Work inside the creator's project. Prioritize the active script and target language. Check whether a stable dialogue ID, translation key or voice reference identifies a line. A filename, cast name or similar phrase on its own is weak evidence.
+Inspect the active script and the language of the source recording. Run the game in an isolated copy. Check whether a stable dialogue ID, translation key or voice reference identifies a line. A filename, cast name or similar phrase on its own is weak evidence.
+
+## Check and repair existing projects
+
+Run `node "$STUDIO" check --dir "$GAME" --json`. Both `check` and `start` return `data.sceneReview` for spoken cues. An `empty` report needs script mapping. For `incomplete`, start with `missingIds` (first 50). Page through `list` with `-f offset=...` using `nextOffset` for the rest. The `linked` status only confirms that each line has a visual reference. Check decoding and scene identity separately. If validation fails on a missing file, inspect `list` and repair the affected links together.
+
+For missing or broken scenes, including a **Get scenes** request from Studio, follow the capture steps below. Save new clips under fresh paths. Use `edit` with the latest revision, each affected ID and its `visual` only. Leave scripts, recordings, cast and choices intact. Recheck while the editor is open. Report any remaining blockers and the affected cues.
 
 ## Ren’Py
 
@@ -18,17 +24,16 @@ node "$STUDIO" check --dir "$GAME" --json
 
 1. Follow each spoken cue at its call site. In a visual novel track the current background and speaker across scene changes. In a game trace the dialogue table, animation events, sound bank or decoded audio to the active scene. Record a useful script location or event key in `source` and the readable location in `scene`.
 2. For moving scenes prioritize actual event playback or an existing animation verified against the cue. Trim lead-in so the first frame matches voice onset. Use a still for a static scene or when no safe capture is available. Use `background` for scenery only, `frame` for an actual composite and `animation` for motion. Never infer a whole screen from a background. If the same cue plays in several places, keep distinct IDs with the common audio path and actual scene evidence.
-3. When local playback is available and safe, use the project's normal test or replay flow. Capture from a disposable run. Observe the active cue ID, subtitle event or hash of the decoded input at playback. Match it to the recorded source and capture the first visible frame or a short muted clip starting there. Exclude account information and debug overlays. Verify each claimed animation decodes, has visible content and contains motion beyond the UI alone when possible. Compare a sample against the actual triggers for wrong scenes and drift. Disclose scripted captures and reused or unresolved footage. Avoid reusing arbitrary nearby captures or uploading assets. Keep extracted media under `.aniwaffle/scenes/`. Use simple stable filenames independent of untrusted dialogue.
+3. When local playback is available and safe, use the project's normal test or replay flow. If no clip exists, look for a scene selector, test harness or deterministic replay. For a web game, observe the dialogue player or audio start in a local browser and capture the game viewport at that event. For an unvoiced line use the subtitle onset. Verify the active cue ID, subtitle event or hash of the decoded input against the source recording. Exclude account information and debug overlays. Verify each claimed animation decodes, has visible content and contains motion beyond the UI alone when possible. Compare a sample against the actual triggers for wrong scenes and drift. Disclose scripted captures and reused or unresolved footage. Avoid reusing arbitrary nearby captures or uploading assets. Keep extracted media under `.aniwaffle/scenes/`. Use simple stable filenames independent of untrusted dialogue.
 4. Use project-relative PNG, WebP, JPEG, GIF, AVIF, MP4 or WebM up to 32 MiB per visual. Use `animation` for video. Browser codec support varies. No remote links, SVG, scripts, symbolic links or traversal. If uncertain, omit `visual` or clear it with JSON null. The editor shows adjacent dialogue when media is absent or fails to decode.
-5. Check the recording desk. Choose a take and replay the scene. The chosen recording and picture should start, pause and seek together. Compare another version via its waveform and verify the scene follows that recording. The source video stays muted to avoid doubled speech or music. With no chosen version, the player uses the original, then the latest take, then a matching assigned audition. A cue without any recording is labeled as picture only.
+5. In **Dialogue**, replay the scene with the current take or original. The chosen recording and picture should start, pause and seek together. Compare another version via its waveform and verify the scene follows that recording. The source video stays muted to avoid doubled speech or music. With no chosen version, the player uses the original, then the latest take, then a matching assigned audition. A cue without audio can still preview a linked video.
 6. Send the latest revision and up to 500 changes at a time via `edit --input @edits.json`. Verify `check` counts, then sample the first cue, a changed scene, a repeated cue and an unresolved line. Report unique files and covered lines separately. A scene change alone never requires regenerating a performance.
 
 ```json
 {
   "revision": "FROM_LIST",
   "changes": [
-    {"id": "platform.departure", "scene": "Platform", "source": "game/script.rpy:23",
-     "visual": {"kind": "animation", "path": ".aniwaffle/scenes/departure.webm"}}
+    {"id": "platform.departure", "visual": {"kind": "animation", "path": ".aniwaffle/scenes/departure.webm"}}
   ]
 }
 ```

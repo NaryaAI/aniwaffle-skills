@@ -158,7 +158,6 @@ nav,
 .voiceControl,
 .sectionHead,
 .commit,
-.actions,
 .sceneName,
 .segments,
 .actorTitle > span,
@@ -526,8 +525,7 @@ em {
   font-size: 13px;
 }
 .cue small,
-.contextLine small,
-.copy small {
+.contextLine small {
   font: 12px var(--numbers);
   color: var(--dim);
 }
@@ -939,16 +937,6 @@ time {
   max-height: 306px;
   aspect-ratio: 16/9;
 }
-.copy {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.copy > .line {
-  justify-content: space-between;
-  font-weight: 600;
-}
-.copy textarea,
 .query {
   border-radius: 9px;
   border: 1px solid var(--border2);
@@ -956,20 +944,6 @@ time {
   padding: 9px 12px;
   width: 100%;
   min-width: 0;
-}
-.copy textarea {
-  display: block;
-  flex: 1;
-  min-height: 98px;
-  font-size: 17px;
-  line-height: 1.7;
-  resize: vertical;
-  max-height: 260px;
-  letter-spacing: 0.15px;
-}
-.voiceLine {
-  flex-wrap: wrap;
-  gap: 6px;
 }
 .voiceControl {
   position: relative;
@@ -992,28 +966,6 @@ time {
 .voiceControl svg {
   width: 15px;
   height: 15px;
-}
-.voiceLine > .empty {
-  font-size: 13px;
-  color: var(--dim);
-  font-weight: 450;
-}
-.actions {
-  gap: 11px;
-  margin-top: 18px;
-  flex-wrap: wrap;
-}
-.actions button {
-  height: 42px;
-}
-.actions .batch {
-  margin-left: auto;
-  padding: 0 6px;
-}
-.actions .batch small {
-  border-radius: 5px;
-  background: var(--soft);
-  padding: 1px 5px;
 }
 .performances,
 .context {
@@ -1221,12 +1173,6 @@ dialog p,
   html[data-view='file'] aside {
     padding-inline: 8px;
   }
-  html[data-view='file'] .actions {
-    gap: 6px;
-  }
-  html[data-view='file'] .actions button {
-    padding: 0 9px;
-  }
   html[data-view='file'] .quote {
     font-size: 17px;
   }
@@ -1243,10 +1189,6 @@ dialog p,
   html[data-view='file'] .stage {
     gap: 12px;
     grid-template-columns: 1fr 1.15fr;
-  }
-  html[data-view='file'] .copy textarea {
-    min-height: 80px;
-    font-size: 15px;
   }
   html[data-view='file'] .tools .locale > svg {
     display: none;
@@ -1535,36 +1477,8 @@ dialog p,
   .monitor video {
     max-height: 212px;
   }
-  .copy {
-    gap: 7px;
-  }
-  .copy textarea {
-    font-size: 15px;
-    min-height: 72px;
-    padding: 6px 10px;
-  }
-  .voiceControl,
-  .voiceLine .link {
+  .voiceControl {
     font-size: 12px;
-  }
-  .actions {
-    margin-top: 11px;
-    gap: 7px;
-  }
-  .actions button {
-    height: 37px;
-    min-height: 37px;
-  }
-  .actions .batch {
-    font-size: 11px;
-    gap: 4px;
-    padding: 0;
-  }
-  .actions .batch svg {
-    display: none;
-  }
-  .actions button svg {
-    width: 15px;
   }
   .performances,
   .context {
@@ -1628,9 +1542,6 @@ dialog p,
   .sceneName,
   .summary span:first-child {
     display: none;
-  }
-  .copy > .voiceLine {
-    gap: 6px;
   }
   .art img {
     right: -20%;
@@ -1834,7 +1745,6 @@ footer {
 .castGroup,
 .actorTitle,
 .cue span,
-.copy,
 .voiceControl,
 .record,
 .sceneName,
@@ -1956,18 +1866,8 @@ dialog textarea {
   border-radius: 8px;
   padding: 9px 12px;
 }
-.voiceLine,
-.actions,
-.sectionHead,
-.copy > .line {
+.sectionHead {
   flex-wrap: wrap;
-}
-.copy > .line .saveLine {
-  margin-left: 0;
-}
-.copy .link:first-of-type,
-.voiceLine .link {
-  margin-left: auto;
 }
 .voiceControl {
   max-width: 100%;
@@ -2275,10 +2175,6 @@ dialog .clip {
   .record {
     gap: 7px;
   }
-  .actions button {
-    white-space: normal;
-    height: auto;
-  }
   .review svg {
     display: none;
   }
@@ -2561,8 +2457,7 @@ dialog .clip {
 .oldRounds:focus-within {
   outline: 2px solid var(--edge);
 }
-.audition .tools,
-.actions {
+.audition .tools {
   flex-wrap: wrap;
 }
 .audition .tools {

@@ -7,6 +7,7 @@ interface Props {
   onStart?: () => void
   title?: string
   autoplay?: boolean
+  scene?: boolean
   track: 'a' | 'b'
   id: string
   path: string
@@ -35,7 +36,7 @@ async function waveform(blob: Blob) {
     .join('')
 }
 
-export function Track({ track, id, path, t, onReady, onInteract, children, onStart, title, autoplay }: Props) {
+export function Track({ track, id, path, t, onReady, onInteract, children, onStart, title, autoplay, scene }: Props) {
   const ref = useRef<HTMLAudioElement>(null)
   const clip = useId()
   const ready = useRef(onReady)
@@ -109,7 +110,8 @@ export function Track({ track, id, path, t, onReady, onInteract, children, onSta
         onDurationChange={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
       />
       <button
-        className="play"
+        className={scene ? 'play scenePlay' : 'play'}
+        aria-pressed={scene ? playing : undefined}
         data-play={track}
         disabled={!src || failed}
         aria-label={t(playing ? 'pause' : 'listen') + ' ' + (title || track.toUpperCase())}

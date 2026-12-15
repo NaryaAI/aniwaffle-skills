@@ -4,14 +4,14 @@ Run commands in the game root or add `--dir "$GAME"`. Resolve `STUDIO` as descri
 
 ## Prepare the cast
 
-- Match the active script and locale. Give each confirmed speaker a consistent, distinct `role`. Studio trims outer whitespace and matches case exactly. Keep unknown speakers blank. Dialogue with an unknown speaker stays in Recording. Leave music and effects out. Never infer a voice from an unrelated recording or silently group two different characters with the same display name.
+- Match the active script and locale. Give each confirmed speaker a consistent, distinct `role`. Studio trims outer whitespace and matches case exactly. Keep unknown speakers blank. Dialogue with an unknown speaker stays in **Dialogue**. Leave music and effects out. Never infer a voice from an unrelated recording or silently group two different characters with the same display name.
 - Use a verified existing character image for `cast[].portrait` if available. Supply a game-relative image path up to 32 MB. Omit missing portraits for an initial. Set each line’s `visual` separately for scene context. Leave manual overrides and existing media in place during rescans.
 - A top-level `cast` array is optional. Each member can hold `role`, `voiceId`, `label` and `portrait`. Existing line-level `voiceId` values always win. A take’s voice is history, never an implicit assignment.
 - Put audition recordings in `lines[].auditions`. Each item has a unique audio `path`, `voiceId`, `label` and its exact spoken `text`. For example, `{"path":"samples/intro.wav","voiceId":"local:reader","label":"Reader","text":"Welcome!"}`. Reserve `local:` for local recordings that cannot synthesize new speech. Put finished recordings in `takes`. Only chosen takes appear in the game preview. No cloud connection is needed for local files.
 
 ## Set or change a role
 
-1. Read `node "$STUDIO" list -f query=Mio --json`. Check the named role, current default, exceptions, audition text and `effectiveVoiceId`. Preserve approvals and recorded audio. When the creator wants to choose, open Casting and let them switch sample lines and audition candidates there.
+1. Read `node "$STUDIO" list -f query=Mio --json`. Check the named role, current default, exceptions, audition text and `effectiveVoiceId`. Preserve approvals and recorded audio. When the creator wants to choose, open **Character voices** and let them switch sample lines and audition candidates there.
 2. To use an approved workspace voice, run `node "$STUDIO" cast --input '{"revision":"REV","role":"Mio","voiceId":"VOICE_ID","label":"Warm"}' --json`. Use JSON null for `voiceId` to clear the default. Neither operation generates audio.
 3. For a single exception use `node "$STUDIO" edit --input '{"revision":"REV","changes":[{"id":"intro","voiceId":"OTHER_ID"}]}' --json`. Set that field to the empty string to follow the role again. A changed role or script never replaces a chosen take.
 
@@ -21,7 +21,7 @@ Reuse an existing take or audition when the speaker, voice and exact script matc
 
 If the dialog was closed before assignment, return to the same audition line and expand **Drafts and earlier auditions** to play, download or reuse the recording. Only matching text can be reused as a take.
 
-For Voice Design, use the Casting dialog when the CLI and workspace support it. Preview a short line, save to the workspace only on request and wait for ready status before assignment. With the agent CLI, a draft audition uses `draftId` in place of `voiceId`. When assigning its ready voice, pass `"preview":{"id":"intro","path":"RETURNED_PATH"}` in the cast input to associate the draft sample.
+For Voice Design, use **Character voices** when the CLI and workspace support it. Preview a short line, save to the workspace only on request and wait for ready status before assignment. With the agent CLI, a draft audition uses `draftId` in place of `voiceId`. When assigning its ready voice, pass `"preview":{"id":"intro","path":"RETURNED_PATH"}` in the cast input to associate the draft sample.
 
 Use `node "$STUDIO" keep --input '{"revision":"REV","id":"intro","path":"RETURNED_PATH"}' --json` to reuse a matching audition as a take without another synthesis. It must match the saved text. The creator still chooses a take separately. Preserve the original transcript when revising dialogue.
 
@@ -29,16 +29,16 @@ Use `node "$STUDIO" keep --input '{"revision":"REV","id":"intro","path":"RETURNE
 
 Save the dialogue first. Read `node "$STUDIO" list -f id=intro --json` and check the role, exact words, existing clips, override and effective voice. A round never assigns a role or selects a take. Pick one of these free previews.
 
-- **Casting → Compare voices** tries 3–5 different voices on the same saved line for a named role. Use real IDs from the workspace or this project. Matching auditions and takes are reused by line, exact text and voice ID. Local IDs require a matching recording.
+- **Character voices → Compare voices** tries 3–5 different voices on the same saved line for a named role. Use real IDs from the workspace or this project. Matching auditions and takes are reused by line, exact text and voice ID. Local IDs require a matching recording.
 
   ```sh
   node "$STUDIO" round --input '{"mode":"voices","id":"intro","voices":[{"id":"A","label":"Warm"},{"id":"B","label":"Bright"},{"id":"C","label":"Low"}]}' --json
   ```
 
-- **Recording → Record variations** requests 3–5 fresh performances with the line’s effective workspace voice. A line override takes priority. The default spreads speeds from 0.90× to 1.10×. Set `vary` to false to keep 1.00× throughout. Repeated synthesis at the same settings can sound identical.
+- **Dialogue → Re-dub line** or **Add voice** offers one take using `generate` or 3–5 fresh performances using `round`. In `takes` mode pass a single `voice` for this round only. Omit it to use the line override or character default. The default spreads speeds from 0.90× to 1.10×. Set `vary` to false to keep 1.00× throughout. Repeated synthesis at the same settings can sound identical.
 
   ```sh
-  node "$STUDIO" round --input '{"mode":"takes","id":"intro","count":3,"vary":true}' --json
+  node "$STUDIO" round --input '{"mode":"takes","id":"intro","voice":{"id":"A","label":"Warm"},"count":3,"vary":true}' --json
   ```
 
 Show the line, ordered voices or speeds, reused paths, workspace, `calls` and `characters`. Characters measure text submitted across new calls. Actual billing depends on the workspace. For paid calls, get approval for this exact plan, then run the same command with `--org WORKSPACE_ID` and add `"revision":"REV","confirm":true` to the **original input** using the preview revision. If every voice has a matching clip, use the same confirmation fields with `--offline` and omit `--org`. Do not send the returned plan as input.

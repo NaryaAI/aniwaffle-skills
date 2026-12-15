@@ -11,7 +11,7 @@ import { generate } from './speech'
 import { serveStudio } from './server'
 import { manifest, StudioProject } from './project'
 import { changeFiles } from './changes'
-import { groupCues } from './ui/library'
+import { groupCues, soundStatus } from './ui/library'
 import { requestAgent, loadGame } from './handoff'
 
 let dir: string
@@ -116,12 +116,19 @@ describe('agent commands', () => {
   })
   it('starts detached, serves only local session assets, follows atomic edits, and releases the listener', async () => {
     await store.init(fixture)
-    const { url } = await cli('start', '--offline', '--no-open')
+    const { url, sceneReview } = await cli('start', '--offline', '--no-open')
     try {
+      expect(sceneReview).toMatchObject({ status: 'incomplete', missingIds: ['hi', 'bye'] })
       const { origin, hash } = new URL(url)
       expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:/)
       const headers = { authorization: 'Bearer ' + hash.slice(1) }
-      expect(await cli('start', '--offline', '--no-open')).toMatchObject({ url, reused: true })
+      await writeFile(join(dir, 'train.webm'), 'movie')
+      await store.edit((await store.load()).revision, [{ id: 'hi', visual: { kind: 'animation', path: 'train.webm' } }])
+      expect(await cli('start', '--offline', '--no-open')).toMatchObject({
+        url,
+        reused: true,
+        sceneReview: { linked: 1, moving: 1, missingIds: ['bye'] },
+      })
       expect(await cli('status')).toMatchObject({ running: true, origin: null })
       expect((await fetch(origin + '/api/state')).status).toBe(401)
       expect(
@@ -371,6 +378,56 @@ function wav() {
 }
 
 describe('script and scene context', () => {
+  it('reports the missing dialogue scenes, then verifies attachments without changing the audio or script', async () => {
+    expect((await call(['check'])).data.sceneReview).toMatchObject({ status: 'empty', total: 0 })
+    const { revision } = await store.init({
+      version: 1,
+      lines: [
+        fixture.lines[0],
+        { id: 'silent', path: null, text: 'Wait!' },
+        { id: 'bell', kind: 'sfx', path: 'bye.wav' },
+      ],
+    })
+    const check = async () => (await call(['check'])).data.sceneReview
+    expect(await check()).toMatchObject({
+      status: 'incomplete',
+      total: 2,
+      missing: 2,
+      missingIds: ['hi', 'silent'],
+      linked: 0,
+    })
+    const changes = [
+      { id: 'hi', visual: { kind: 'animation', path: 'hi.webm' } },
+      { id: 'silent', visual: { kind: 'frame', path: 'wait.webp' } },
+    ]
+    const attach = () => call(['edit', '--input', JSON.stringify({ revision, changes })])
+    await writeFile(join(dir, 'hi.webm'), 'clip')
+    expect((await attach()).code).toBe(2)
+    expect((await check()).linked).toBe(0)
+    await writeFile(join(dir, 'wait.webp'), 'frame')
+    const attached = await attach()
+    expect(attached.data.sceneReview).toMatchObject({
+      status: 'linked',
+      total: 2,
+      linked: 2,
+      moving: 1,
+      stills: 1,
+      missing: 0,
+      missingIds: [],
+    })
+    expect(await check()).toEqual(attached.data.sceneReview)
+    const { lines } = await store.load()
+    expect(lines[0]).toMatchObject(fixture.lines[0])
+    expect(lines[1]).toMatchObject({ path: null, text: 'Wait!' })
+    expect(soundStatus([lines[0]])).toBe('sourceAudio')
+    expect(soundStatus([lines[1]])).toBe('noAudio')
+  })
+  it('bounds the list of missing scene IDs while keeping the full count and script order', async () => {
+    const lines = Array.from({ length: 53 }, (_, i) => ({ id: 'cue-' + i, path: null, text: 'Wait!' }))
+    const { sceneReview } = await store.init({ version: 1, lines })
+    expect(sceneReview).toMatchObject({ status: 'incomplete', missing: 53, more: 3 })
+    expect(sceneReview.missingIds).toEqual(lines.slice(0, 50).map((l) => l.id))
+  })
   it('maps literal Ren’Py dialogue, background and movie references and handles a first recording', async () => {
     await mkdir(join(dir, 'game'))
     const script = `define m = Character("Mio")
@@ -616,6 +673,29 @@ describe('Aniwaffle Voice Studio appearance', () => {
 })
 
 describe('cross-project preparation', () => {
+  it('keeps localized alternatives on the same cue across script edits without translating the original take', async () => {
+    await writeFile(
+      join(dir, 'script.json'),
+      JSON.stringify([
+        { id: 'greeting', text: 'おはよう', path: 'hi.wav', loc: { en: 'Morning!', zh: '早！', ko: ' ' } },
+      ]),
+    )
+    const mapping = { file: 'script.json', translations: { en: 'loc.en', 'zh-Hans': 'loc.zh', ko: 'loc.ko' } }
+    const { plan } = (await call(['map', '--input', JSON.stringify(mapping)])).data
+    const translations = { en: 'Morning!', 'zh-Hans': '早！' }
+    expect(plan.lines[0].translations).toEqual(translations)
+    plan.lines[0].takes = [{ path: 'take.wav' }]
+    const { revision } = await store.init(plan)
+    const id = 'greeting'
+    await expect(store.edit(revision, [{ id, translations: { 'bad locale': 'oops' } }])).rejects.toThrow('language')
+    await store.edit(revision, [{ id, text: translations.en }])
+    expect((await call(['list'])).data.lines[0]).toMatchObject({
+      text: translations.en,
+      translations,
+      originalText: 'おはよう',
+      takes: [{ text: 'おはよう' }],
+    })
+  })
   it('reports engine evidence and assets without evaluating project code or traversing links', async () => {
     await mkdir(join(dir, 'ProjectSettings'))
     await writeFile(join(dir, 'ProjectSettings/ProjectVersion.txt'), '')
@@ -872,10 +952,15 @@ describe('casting and audition workflow', () => {
     const backend = api()
     for (const bad of [
       { mode: 'voices', voices },
+      { mode: 'voices', voices: ['a', 'b', 'c'].map((id) => ({ id })), voice: voices[0] },
       { mode: 'voices', voices: [voices[0], voices[0], voices[2]] },
       { mode: 'voices', voices: voices.slice(0, 2) },
+      { mode: 'takes', voice: { id: 'local:read' } },
+      { mode: 'takes', voice: { id: '' } },
       { mode: 'takes', count: 6 },
       { mode: 'takes', count: 2 },
+      { mode: 'takes', voice: voices[0], count: 1 },
+      { mode: 'takes', voice: voices[0], count: null },
       { mode: 'takes', count: 3.1 },
       { mode: 'takes', vary: 'true' },
       { mode: 'takes', voices },
@@ -891,6 +976,65 @@ describe('casting and audition workflow', () => {
       runRound(backend, store, state, { id: 'hi', mode: 'takes', revision: state.revision, confirm: true }),
     ).rejects.toMatchObject({ code: 'studio_revision_conflict' })
     expect(backend.run).not.toHaveBeenCalled()
+  })
+  it('generates one requested reading on an uncast cue and requires new approval for variations', async () => {
+    const { revision } = await store.init({ version: 1, lines: [{ ...line, role: '' }] })
+    const backend = api()
+    const server = await serveStudio(store, backend)
+    const { origin, hash } = new URL(server.url)
+    const post = (path: string, data: object) =>
+      fetch(origin + '/api/' + path, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + hash.slice(1), origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: line.id, revision, ...data }),
+      })
+    try {
+      const voice = { id: 'temporary', label: 'Guest' }
+      const single = { voiceId: voice.id, label: voice.label, text: line.text }
+      expect((await post('generate', single)).status).toBe(400)
+      expect(backend.run).not.toHaveBeenCalled()
+      const result = await (await post('generate', { ...single, confirm: true })).json()
+      expect(result.take).toMatchObject(single)
+      const round = { requestId: 'variants', mode: 'takes', voice, count: 3, vary: false }
+      expect((await post('round', { ...round, confirm: true })).status).toBe(409)
+      const preview = await (await post('round', { ...round, revision: result.revision })).json()
+      expect(preview).toMatchObject({ preview: true, calls: 3, characters: 21 })
+      expect(backend.run).toHaveBeenCalledTimes(1)
+      expect((await post('round', { ...round, confirm: true, revision: result.revision })).status).toBe(200)
+      expect(backend.run).toHaveBeenCalledTimes(4)
+      const state = await store.load()
+      expect(state.cast).toEqual([])
+      expect(state.choices).toEqual([])
+      expect(state.lines[0].voiceId).toBe('')
+      expect(soundStatus(state.lines)).toBe('importedAudio')
+      expect(state.lines[0].takes).toMatchObject([single, ...Array(3).fill({ ...single, speed: 1 })])
+      expect(state.lines[0].rounds).toMatchObject([
+        { requested: 3, paths: state.lines[0].takes.slice(1).map((t) => t.path) },
+      ])
+    } finally {
+      await server.close()
+    }
+  })
+  it('uses a temporary round voice without changing the line override or role default', async () => {
+    const cast = [{ role: 'Mio', voiceId: 'default' }]
+    const { revision } = await store.init({ ...fixture, cast, lines: [{ ...fixture.lines[0], voiceId: 'override' }] })
+    const input = { id: 'hi', mode: 'takes', voice: { id: 'guest', label: 'Guest' }, count: 4 }
+    const preview = (await command('round', input)).data
+    expect(preview).toMatchObject({ preview: true, calls: 4, characters: 24, revision })
+    const backend = api()
+    await runRound(backend, store, await store.load(), { ...input, revision, confirm: true })
+    expect(backend.run.mock.calls.map(([, body]) => body)).toEqual(
+      preview.steps.map(({ id, speed }: { id: string; speed: number }) => ({
+        voiceId: id,
+        text: 'Hello!',
+        speed,
+        outputFormat: 'pcm_48000',
+      })),
+    )
+    const state = await store.load()
+    expect(state.lines[0].takes.slice(1)).toMatchObject(Array(4).fill({ voiceId: 'guest', label: 'Guest' }))
+    expect(state.cast).toMatchObject(cast)
+    expect(state.lines[0].voiceId).toBe('override')
   })
   it('records the same saved words with a line override, preserving existing approvals and round history', async () => {
     await store.init({

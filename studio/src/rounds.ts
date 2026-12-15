@@ -15,7 +15,7 @@ export function planRound(state: Project, input: Input) {
   let steps: Step[]
   if (mode === 'voices') {
     check(
-      roleOf(line) && input.count === undefined && input.vary === undefined,
+      roleOf(line) && input.voice === undefined && input.count === undefined && input.vary === undefined,
       'Choose a named role and distinct voices.',
     )
     const voices = list(input.voices, 'voices', 5).map(parseVoice)
@@ -29,16 +29,21 @@ export function planRound(state: Project, input: Input) {
       return { ...v, reuse }
     })
   } else {
-    const id = voiceFor(state, line)
+    // Choosing a voice for this recording never rewrites a line override or a role.
+    const oneOff = input.voice === undefined ? undefined : parseVoice(input.voice)
+    const id = oneOff?.id ?? voiceFor(state, line)
     check(id && !id.startsWith('local:'), 'Choose a workspace voice first.')
-    const count = input.count ?? 3
+    const count = input.count === undefined ? 3 : input.count
     check(typeof count === 'number' && Number.isInteger(count) && count >= 3 && count <= 5, 'Choose 3 to 5 takes.')
     check(
       input.voices === undefined && (input.vary === undefined || typeof input.vary === 'boolean'),
       'Expected a pace option and the assigned voice.',
     )
     const label =
-      state.cast.find((m) => m.voiceId === id)?.label || line.takes.find((t) => t.voiceId === id)?.label || id
+      oneOff?.label ||
+      state.cast.find((m) => m.voiceId === id)?.label ||
+      line.takes.find((t) => t.voiceId === id)?.label ||
+      id
     steps = speeds(count, input.vary !== false).map((speed) => ({ id, label, speed }))
   }
   const calls = steps.filter((s) => !s.reuse).length

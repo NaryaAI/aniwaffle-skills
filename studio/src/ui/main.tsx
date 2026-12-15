@@ -17,6 +17,7 @@ import { Icon } from './Icons'
 import { groupCues, type Grouping } from './library'
 import { ThemeSwitch, useTheme } from './Theme'
 import './styles.css'
+import './desk.css'
 
 const keyFor = (l: Line) => JSON.stringify([l.id, l.path])
 const file = (path: string) => path.split('/').pop()!
@@ -53,6 +54,7 @@ interface Edit {
 }
 function App() {
   const [lang, setLang] = useState(language)
+  const scriptLanguages = useMemo(() => new Intl.DisplayNames([lang], { type: 'language' }), [lang])
   const t = translate(lang)
   const theme = useTheme()
   const [state, setState] = useState<StudioState>()
@@ -65,7 +67,9 @@ function App() {
   const [edits, setEdits] = useState(new Map<string, Edit>())
   const [voices, setVoices] = useState<Voice[]>([])
   const [busy, setBusy] = useState(false)
-  const [modal, setModal] = useState<'design' | 'review' | 'setup' | 'game' | 'override' | 'batch' | 'round'>()
+  const [modal, setModal] = useState<
+    'design' | 'review' | 'setup' | 'game' | 'override' | 'scenes' | 'batch' | 'round'
+  >()
   const [preview, setPreview] = useState<{ url: string; revision: string; count: number }>()
   const [handoff, setHandoff] = useState<Handoff | null>()
   useEffect(
@@ -136,7 +140,7 @@ function App() {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [edits])
-  const [view, setView] = useState<'cast' | 'desk'>()
+  const [view, setView] = useState<'cast' | 'desk'>('desk')
   const [plan, setPlan] = useState<RoundSetup>()
   const [roundView, setRoundView] = useState<{ key: string; open: number }>()
   const [batch, setBatch] = useState<Plan>()
@@ -150,7 +154,16 @@ function App() {
         ? !!roleOf(l)
         : filter === 'all' ||
           (filter === 'unselected' ? !selected.has(l.id) || replay?.id === l.id : selected.has(l.id))) &&
-      [l.id, l.path, l.role, l.scene, l.source, l.text, ...l.takes.map((t) => t.text)]
+      [
+        l.id,
+        l.path,
+        l.role,
+        l.scene,
+        l.source,
+        l.text,
+        ...Object.values(l.translations ?? {}),
+        ...l.takes.map((t) => t.text),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -196,6 +209,18 @@ function App() {
         (e.target as HTMLElement).matches('input,textarea,select')
       )
         return
+      if (
+        e.code === 'Space' &&
+        !casting &&
+        !e.repeat &&
+        !(e.target as HTMLElement).closest('button:not(.cue),a,summary')
+      ) {
+        const play = document.querySelector<HTMLButtonElement>('.scenePlay:enabled')
+        if (play) {
+          e.preventDefault()
+          play.click()
+        }
+      }
       if (e.key === '/') {
         e.preventDefault()
         document.querySelector<HTMLButtonElement>('.listHead .icon')?.click()
@@ -227,17 +252,6 @@ function App() {
       .catch(() => {}) // Keep the explicit reload action for an unavailable catalog.
     return () => control.abort()
   }, [state?.origin, state?.workspace])
-  const initial = useRef(false)
-  useEffect(() => {
-    if (!state || initial.current) return
-    initial.current = true
-    setView(
-      state.lines.some((l) => roleOf(l) && l.text && !voiceFor(state, l)) &&
-        !state.lines.some((l) => l.kind === 'voice' && (l.takes.length || l.path))
-        ? 'cast'
-        : 'desk',
-    )
-  }, [state])
   const catalog = useMemo(() => {
     const all = new Map<string, Voice>()
     for (const l of state?.lines ?? []) {
@@ -251,7 +265,7 @@ function App() {
     for (const v of voices) all.set(v.id, v)
     return [...all.values()]
   }, [state, voices])
-  if (!state || !view)
+  if (!state)
     return (
       <main>
         <p role="alert">{syncError || t('busy')}</p>
@@ -276,28 +290,40 @@ function App() {
   const sample = line && voiceId && !dirty ? sampleFor(line, voiceId) : undefined
   const reusable = sample && !line.takes.some((tr) => tr.path === sample.path) ? sample : undefined
   const setup = () => setModal('setup')
+  const fetchVoices = async () => {
+    const result = await post<Voice[]>('voices', { revision })
+    if (!result.length) throw new Error(t('noVoices'))
+    setVoices(result)
+    return result
+  }
   const load = () =>
     task(async () => {
-      const result = await post<Voice[]>('voices', { revision })
-      if (!result.length) throw new Error(t('noVoices'))
-      setVoices(result)
+      await fetchVoices()
     })
   const design = () => setModal(origin && state.designSupported ? 'design' : 'setup')
-  const openRound = () => {
-    if (!line || dirty || !line.text.trim()) return
-    setAuto(undefined)
-    setPlan({
-      mode: casting ? 'voices' : 'takes',
-      line,
-      voice,
-      voices: catalog,
-      revision,
-      connection: state.connection,
-      origin,
-      workspace: state.workspace,
+  const openRound = () =>
+    task(async () => {
+      if (!line || !text.trim() || conflict || (dirty && casting)) return
+      let expected = revision
+      if (dirty) {
+        const result = await post<{ revision: string }>('script', { revision, id: line.id, text })
+        expected = result.revision
+        update({ text: undefined, original: undefined })
+        setSaved(identity)
+        await sync(true)
+      }
+      setAuto(undefined)
+      setPlan({
+        mode: casting ? 'voices' : 'takes',
+        line: { ...line, text },
+        voice,
+        revision: expected,
+        connection: state.connection,
+        origin,
+        workspace: state.workspace,
+      })
+      setModal('round')
     })
-    setModal('round')
-  }
   const persistVoice = async (v: Voice | null, preview?: Take, expected = revision) => {
     setAuto(undefined)
     setRoundView(undefined)
@@ -384,20 +410,15 @@ function App() {
       const result = await post<{ take: Take }>('import', data)
       await onTake(result.take)
     })
-  const generate = (candidate?: Voice) =>
+  const generate = (candidate: Voice) =>
     task(async () => {
       if (!line) return
       if (!origin) {
         setup()
         return
       }
-      const chosenVoice = candidate ?? voice
-      if (!chosenVoice) {
-        if (role) switchView('cast')
-        else setModal('override')
-        return
-      }
-      const script = candidate ? line.text : text
+      const chosenVoice = candidate
+      const script = line.text
       if (
         !confirm(
           [t('cost'), origin, state.workspace, chosenVoice.label + ' · ' + chosenVoice.id, script]
@@ -413,7 +434,7 @@ function App() {
         text: script,
         voiceId: chosenVoice.id,
         label: chosenVoice.label,
-        audition: !!candidate,
+        audition: true,
         confirm: true,
       })
       await onTake(take)
@@ -503,7 +524,29 @@ function App() {
     </div>
   )
   const blocked = busy || !!syncError
-  const local = voiceId.startsWith('local:')
+  const hasRecording = !!(line?.path || line?.takes.length)
+  const editText = (value: string) => {
+    setSaved('')
+    update(
+      value === line.text
+        ? { text: undefined, original: undefined }
+        : { text: value, original: edit.original ?? line.text },
+    )
+  }
+  const translations = Object.entries(line?.translations ?? {})
+  const languageName = (locale: string) => {
+    if (locale === 'ja') return '日本語'
+    if (locale === 'zh') return '中文'
+    if (locale === 'en') return 'English'
+    try {
+      return scriptLanguages.of(locale.replaceAll('_', '-')) || locale
+    } catch {
+      return locale
+    }
+  }
+  const originalText = line?.originalText ?? line?.text
+  const sceneMessage = t('scenePrompt') + '\n' + t('thisCue') + ' · ' + JSON.stringify(line?.id)
+  const linked = lines.filter((l) => l.visual).length
   const position = lines.indexOf(line)
   const stepName = role || line?.role || line?.id
   return (
@@ -518,22 +561,22 @@ function App() {
           <button
             className="nav"
             disabled={busy}
-            data-tab="cast"
-            aria-pressed={casting}
-            onClick={() => switchView('cast')}
-          >
-            <Icon name="cast" />
-            {t('casting')}
-          </button>
-          <button
-            className="nav"
-            disabled={busy}
             data-tab="desk"
             aria-pressed={!casting}
             onClick={() => switchView('desk')}
           >
             <Icon name="sound" />
             {t('studio')}
+          </button>
+          <button
+            className="nav"
+            disabled={busy}
+            data-tab="cast"
+            aria-pressed={casting}
+            onClick={() => switchView('cast')}
+          >
+            <Icon name="cast" />
+            {t('casting')}
           </button>
         </nav>
         <div className="tools">
@@ -621,6 +664,7 @@ function App() {
           ) : (
             <article
               className={'desk' + (over ? ' dropping' : '')}
+              data-recordings={line.takes.length > 0}
               onDragOver={(e) => {
                 e.preventDefault()
                 setOver(true)
@@ -647,10 +691,30 @@ function App() {
               <div className="line deskTop">
                 {role && <Portrait member={home} name={role} key={role} />}
                 <h1 title={stepName}>{stepName}</h1>
-                <span className="sceneName" title={line.source || line.path || line.id}>
-                  <Icon name="film" />
+                <span className="sceneName" title={line.scene}>
                   {line.scene || t(line.kind)}
                 </span>
+                <details
+                  key={identity}
+                  className="sourceInfo"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      event.currentTarget.open = false
+                  }}
+                >
+                  <summary aria-label={t('lineDetails')} title={t('lineDetails')}>
+                    <Icon name="info" />
+                  </summary>
+                  <div>
+                    <b>{t('lineDetails')}</b>
+                    <p>{line.source || line.path || line.id}</p>
+                    {originalText && originalText !== text && (
+                      <p>
+                        {t('sourceText')} · {originalText}
+                      </p>
+                    )}
+                  </div>
+                </details>
                 {step}
               </div>
               <div className="stage">
@@ -658,18 +722,60 @@ function App() {
                   <Scene
                     key={JSON.stringify([identity, line.visual, mediaVersion, state.audioRevision])}
                     {...{ lines, line, t, choice, sample, replay }}
+                    help={() => setModal('scenes')}
                   />
                 </div>
-                <div className="copy">
-                  <div className="line">
-                    <label htmlFor="dialogue">{t('edit')}</label>
+                <section className="scriptPane">
+                  <div className="scriptHead">
+                    <label htmlFor="dialogue">{t('text')}</label>
+                    {translations.length > 0 && (
+                      <select
+                        aria-label={t('sourceScript')}
+                        className="scriptLanguage"
+                        value={
+                          translations.find(([, v]) => v === text)?.[0] ??
+                          (text === originalText ? 'original' : 'draft')
+                        }
+                        disabled={blocked}
+                        onChange={(e) =>
+                          editText(e.target.value === 'original' ? originalText : line.translations![e.target.value]!)
+                        }
+                      >
+                        {!translations.some(([, v]) => v === originalText) && (
+                          <option value="original">{t('sourceText')}</option>
+                        )}
+                        {translations.map(([locale]) => (
+                          <option value={locale} key={locale}>
+                            {languageName(locale)}
+                          </option>
+                        ))}
+                        {text !== originalText && !translations.some(([, v]) => v === text) && (
+                          <option disabled value="draft">
+                            {t('ownText')}
+                          </option>
+                        )}
+                      </select>
+                    )}
+                  </div>
+                  <div className="editorField">
+                    <textarea
+                      id="dialogue"
+                      value={text}
+                      disabled={busy}
+                      maxLength={5000}
+                      rows={3}
+                      placeholder={t('enter')}
+                      onChange={(e) => editText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          e.preventDefault()
+                          if (!blocked) void saveLine()
+                        }
+                      }}
+                    />
                     {dirty ? (
-                      <>
-                        <button
-                          className="link"
-                          disabled={busy}
-                          onClick={() => update({ text: undefined, original: undefined })}
-                        >
+                      <div className="saveRow">
+                        <button className="link" disabled={busy} onClick={() => editText(line.text)}>
                           {t('reset')}
                         </button>
                         <button
@@ -679,144 +785,88 @@ function App() {
                           onClick={saveLine}
                         >
                           <Icon name="save" />
-                          {t('saveLine')}
+                          {t('saveScript')}
                         </button>
-                      </>
+                      </div>
                     ) : (
-                      <small title={line.source || line.path || line.id}>
-                        {saved === identity ? t('savedLine') : '#' + String(position + 1).padStart(2, '0')}
-                      </small>
+                      saved === identity && <small>{t('savedLine')}</small>
                     )}
                   </div>
-                  <textarea
-                    id="dialogue"
-                    value={text}
-                    disabled={busy}
-                    maxLength={5000}
-                    placeholder={t('enter')}
-                    onChange={(e) => {
-                      setSaved('')
-                      update(
-                        e.target.value === line.text
-                          ? { text: undefined, original: undefined }
-                          : { text: e.target.value, original: edit.original ?? line.text },
-                      )
-                    }}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                        e.preventDefault()
-                        if (!blocked) void saveLine()
-                      }
-                    }}
-                  />
+                  {originalText && originalText !== text && !conflict && (
+                    <small className="originalText" title={originalText}>
+                      {t('sourceText')} · {originalText}
+                    </small>
+                  )}
                   {conflict && (
                     <p className="warning">
                       {t('updated')} {line.text}
                     </p>
                   )}
-                  <div className="line voiceLine">
-                    <button
-                      className="voiceControl"
-                      disabled={blocked}
-                      onClick={() => setModal('override')}
-                      title={voiceId || t('onlyLine')}
-                    >
-                      <Icon name="sound" />
+                  {!text.trim() && <small>{t('scriptRequired')}</small>}
+                  <div className="lineOptions">
+                    <button className="link voiceControl" onClick={() => setModal('override')} disabled={blocked}>
+                      <Icon name="settings" />
                       <span>
-                        {line.voiceId ? t('onlyLine') : voice ? t('roleDefault') : t('uncast')}
-                        {voice && (
-                          <>
-                            {' '}
-                            · <b>{voice.label}</b>
-                          </>
-                        )}
+                        {voice
+                          ? (line.voiceId ? t('onlyLine') : t('roleDefault')) + ' · ' + voice.label
+                          : t('speakerSettings')}
                       </span>
                       <Icon name="down" />
                     </button>
-                    {role ? (
-                      <button className="link" disabled={busy} onClick={() => switchView('cast')}>
-                        {t(home?.voiceId ? 'changeVoice' : 'casting')}
-                        <Icon name="next" />
-                      </button>
-                    ) : (
-                      <button className="link" disabled={busy} onClick={design}>
-                        <Icon name="spark" />
-                        {t('design')}
+                    {home?.voiceId && pending.length > 0 && (
+                      <button
+                        className="link batch"
+                        disabled={blocked}
+                        onClick={() => {
+                          if (!origin) {
+                            setup()
+                            return
+                          }
+                          setBatch({
+                            connection: state.connection,
+                            origin: origin + ' · ' + state.workspace,
+                            role,
+                            revision,
+                            voice: { id: home.voiceId!, label: home.label || home.voiceId! },
+                            lines: pending,
+                          })
+                          setModal('batch')
+                        }}
+                      >
+                        <Icon name="layers" />
+                        {t('batch')}
+                        <small>{pending.length}</small>
                       </button>
                     )}
                   </div>
-                </div>
+                  <div className="dubActions">
+                    <button
+                      className="primary redub"
+                      disabled={blocked || !!conflict || !text.trim()}
+                      onClick={openRound}
+                    >
+                      <Icon name="mic" />
+                      {t(dirty ? (hasRecording ? 'saveRedub' : 'saveVoice') : hasRecording ? 'redub' : 'addVoice')}
+                    </button>
+                    <button
+                      className="outline import"
+                      disabled={blocked}
+                      onClick={() => picker.current?.click()}
+                      title={t('drop')}
+                    >
+                      <Icon name="upload" />
+                      {t('import')}
+                    </button>
+                  </div>
+                  {reusable && (
+                    <button className="link keep" disabled={blocked} onClick={() => keep(reusable)}>
+                      <Icon name="headphones" />
+                      {t('keepSample')} · {reusable.label}
+                    </button>
+                  )}
+                </section>
               </div>
-              <div className="actions">
-                {reusable && (
-                  <button className="primary keep" disabled={blocked} onClick={() => keep(reusable)}>
-                    <Icon name="headphones" />
-                    {t('keepSample')}
-                  </button>
-                )}
-                {!local && (!reusable || origin) && (
-                  <button
-                    className={reusable ? 'outline synth' : 'primary synth'}
-                    disabled={blocked || !!conflict || (!!voice && !local && !text.trim())}
-                    onClick={() => {
-                      if (!voice) {
-                        if (role) switchView('cast')
-                        else setModal('override')
-                      } else void generate()
-                    }}
-                  >
-                    <Icon name={!voice ? 'cast' : 'sound'} />
-                    {t(!voice ? (role ? 'castPrompt' : 'actor') : line.takes.length ? 'regenerate' : 'generate')}
-                  </button>
-                )}
-                {voice && (
-                  <button
-                    className="outline takeRound"
-                    title={t(dirty ? 'saveRound' : 'moreTakes')}
-                    disabled={blocked || !!conflict || dirty || !text.trim()}
-                    onClick={openRound}
-                  >
-                    <Icon name="layers" />
-                    {t('moreTakes')}
-                  </button>
-                )}
-                <button
-                  className={local && !reusable ? 'primary import' : 'outline import'}
-                  disabled={blocked}
-                  onClick={() => picker.current?.click()}
-                  title={t('drop')}
-                >
-                  <Icon name="upload" />
-                  {t('import')}
-                </button>
-                {home?.voiceId && pending.length > 0 && (
-                  <button
-                    className="link batch"
-                    disabled={blocked}
-                    onClick={() => {
-                      if (!origin) {
-                        setup()
-                        return
-                      }
-                      setBatch({
-                        connection: state.connection,
-                        origin: origin + ' · ' + state.workspace,
-                        role,
-                        revision,
-                        voice: { id: home.voiceId!, label: home.label || home.voiceId! },
-                        lines: pending,
-                      })
-                      setModal('batch')
-                    }}
-                  >
-                    <Icon name="layers" />
-                    {t('batch')}
-                    <small>{pending.length}</small>
-                  </button>
-                )}
-              </div>
-              {local && !sample && <p className="minor">{t('localHint')}</p>}
-              {line.takes.length || line.path ? (
+              {line.takes.length ? (
                 <Recordings
                   key={JSON.stringify([identity, mediaVersion, state.audioRevision, roundView])}
                   roundKey={roundView?.key}
@@ -827,7 +877,7 @@ function App() {
                   next={() => move(1)}
                   choose={(take, reviewed, advance) => choose(line.id, take?.path ?? null, reviewed, advance)}
                 />
-              ) : (
+              ) : !line.path ? (
                 <section className="context">
                   <div className="sectionHead line">
                     <h2>{t('context')}</h2>
@@ -848,10 +898,8 @@ function App() {
                     </button>
                   ))}
                 </section>
-              )}
-              <small className="origin" title={line.source || line.path || line.id}>
-                {line.source || line.path || line.id}
-              </small>
+              ) : null}
+
               {over && (
                 <div className="drop">
                   <Icon name="upload" />
@@ -866,6 +914,24 @@ function App() {
         <span>{state.demo ? t('offlineDemo') : origin ? origin + ' · ' + state.workspace : t('offline')}</span>
         <span>{t(state.source === 'manifest' ? 'live' : 'auto')}</span>
       </footer>
+      {modal === 'scenes' && line && (
+        <Modal close={close}>
+          <h2>{t('sceneHelp')}</h2>
+          <b>
+            {t('scopeScene')} · {linked} / {lines.length}
+          </b>
+          <p>{t('sceneSteps')}</p>
+          <textarea readOnly rows={5} value={sceneMessage} onFocus={(e) => e.target.select()} />
+          <div className="tools">
+            <button className="outline" onClick={close}>
+              {t('close')}
+            </button>
+            <button className="primary" onClick={() => copy(sceneMessage)}>
+              {t(copied ? 'copied' : 'copy')}
+            </button>
+          </div>
+        </Modal>
+      )}
       {modal === 'override' && line && (
         <Modal close={close}>
           <h2>
@@ -887,7 +953,7 @@ function App() {
             }}
           >
             <option value="">
-              {role ? t('roleDefault') + ' · ' + (home?.label || home?.voiceId || t('uncast')) : t('uncast')}
+              {role ? t('roleDefault') + ' · ' + (home?.label || home?.voiceId || t('selectVoice')) : t('selectVoice')}
             </option>
             {catalog.map((v) => (
               <option key={v.id} value={v.id}>
@@ -895,6 +961,19 @@ function App() {
               </option>
             ))}
           </select>
+          {role && (
+            <button
+              className="outline"
+              disabled={busy}
+              onClick={() => {
+                close()
+                switchView('cast')
+              }}
+            >
+              <Icon name="cast" />
+              {t('casting')} · {role}
+            </button>
+          )}
           <button className="outline load" disabled={busy} onClick={origin ? load : setup}>
             {t('voices')}
           </button>
@@ -920,10 +999,19 @@ function App() {
           }}
         >
           <RoundDialog
-            {...{ state, t, plan, close }}
+            {...{ state, t, plan, close, catalog }}
             lock={setBusy}
             connect={setup}
-            changeVoice={() => setModal('override')}
+            reload={fetchVoices}
+            design={design}
+            importAudio={() => {
+              close()
+              picker.current?.click()
+            }}
+            onTake={async (take) => {
+              await onTake(take)
+              close()
+            }}
             finish={async (key) => {
               await sync(true)
               setRoundView((old) => (key ? { key, open: (old?.open ?? 0) + 1 } : undefined))
@@ -978,6 +1066,7 @@ function App() {
             key={JSON.stringify([identity, role])}
             t={t}
             line={line}
+            casting={casting}
             revision={revision}
             connection={state.connection}
             workspace={origin + ' · ' + state.workspace}
@@ -986,8 +1075,16 @@ function App() {
               await sync(true)
             }}
             onVoice={async (id, name, sample, expected) => {
-              if (role) await persistVoice({ id, label: name }, sample, expected)
-              else await override(id, expected)
+              const designed = { id, label: name }
+              if (casting) {
+                await persistVoice(designed, sample, expected)
+                close()
+              } else if (plan) {
+                // A design started from a single take must not recast the character.
+                setVoices((old) => [designed, ...old.filter((v) => v.id !== id)])
+                setPlan({ ...plan, voice: designed, revision: expected })
+                setModal('round')
+              }
             }}
             close={close}
           />

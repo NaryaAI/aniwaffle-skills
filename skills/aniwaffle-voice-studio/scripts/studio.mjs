@@ -202,6 +202,34 @@ function parseMember(raw) {
     ...m.used ? { used: list(m.used, "previous voices").map(parseVoice) } : {}
   };
 }
+function parseTranslations(raw) {
+  if (raw == null) return;
+  const entries = Object.entries(record(raw));
+  check(entries.length <= 64, "Too many languages.");
+  return Object.fromEntries(
+    entries.map(([locale, value]) => {
+      check(/^[a-zA-Z]{2,8}([-_][a-zA-Z0-9]{1,8})*$/.test(locale), "Invalid language code.");
+      return [locale, str(value, "translation", 5e3)];
+    })
+  );
+}
+function sceneReview(state) {
+  const lines = state.lines.filter((l) => l.kind === "voice");
+  const missing2 = lines.filter((l) => !l.visual);
+  const moving = lines.filter((l) => l.visual?.kind === "animation").length;
+  const linked = lines.length - missing2.length;
+  return {
+    total: lines.length,
+    linked,
+    moving,
+    stills: linked - moving,
+    missing: missing2.length,
+    missingIds: missing2.slice(0, 50).map((l) => l.id),
+    ...missing2.length > 50 ? { more: missing2.length - 50 } : {},
+    status: !lines.length ? "empty" : missing2.length ? "incomplete" : "linked",
+    next: !lines.length ? "Map dialogue first." : missing2.length ? "Scene work is incomplete. Read references/scenes.md. Trace missing cue IDs in a local copy, capture playback, and attach verified visuals with edit. Report remaining blockers." : "Verify playback and timing in Studio. For moving scenes replace stills with verified clips when possible."
+  };
+}
 function parseLine(raw) {
   const r = record(raw);
   const text = str(r.text, "text", 5e3, true);
@@ -222,6 +250,7 @@ function parseLine(raw) {
     originalText: r.originalText === void 0 ? void 0 : str(r.originalText, "originalText", 5e3, true),
     role: str(r.role, "role", 256, true),
     visual: visual(r.visual),
+    translations: parseTranslations(r.translations),
     scene: str(r.scene, "scene", 512, true),
     source: str(r.source, "source", 1024, true),
     voiceId: str(r.voiceId, "voiceId", 256, true),
@@ -453,7 +482,7 @@ var StudioProject = class _StudioProject {
         const { take, ...fields2 } = change;
         check(
           Object.keys(fields2).every(
-            (key) => ["id", "role", "scene", "visual", "text", "kind", "source", "voiceId"].includes(key)
+            (key) => ["id", "role", "scene", "visual", "text", "kind", "source", "voiceId", "translations"].includes(key)
           ),
           "Unexpected line field."
         );
@@ -567,6 +596,7 @@ var StudioProject = class _StudioProject {
       lines: project.lines.length,
       files: paths.size,
       visuals: media.size,
+      sceneReview: sceneReview(project),
       illustrated: project.lines.filter((l) => l.visual).length,
       castRoles: project.cast.filter((m) => m.voiceId).length,
       auditions: project.lines.reduce((total, line) => total + line.auditions.length, 0),
@@ -1062,7 +1092,7 @@ function planRound(state, input) {
   let steps;
   if (mode === "voices") {
     check(
-      roleOf(line) && input.count === void 0 && input.vary === void 0,
+      roleOf(line) && input.voice === void 0 && input.count === void 0 && input.vary === void 0,
       "Choose a named role and distinct voices."
     );
     const voices = list(input.voices, "voices", 5).map(parseVoice);
@@ -1076,15 +1106,16 @@ function planRound(state, input) {
       return { ...v, reuse };
     });
   } else {
-    const id = voiceFor(state, line);
+    const oneOff = input.voice === void 0 ? void 0 : parseVoice(input.voice);
+    const id = oneOff?.id ?? voiceFor(state, line);
     check(id && !id.startsWith("local:"), "Choose a workspace voice first.");
-    const count = input.count ?? 3;
+    const count = input.count === void 0 ? 3 : input.count;
     check(typeof count === "number" && Number.isInteger(count) && count >= 3 && count <= 5, "Choose 3 to 5 takes.");
     check(
       input.voices === void 0 && (input.vary === void 0 || typeof input.vary === "boolean"),
       "Expected a pace option and the assigned voice."
     );
-    const label = state.cast.find((m) => m.voiceId === id)?.label || line.takes.find((t) => t.voiceId === id)?.label || id;
+    const label = oneOff?.label || state.cast.find((m) => m.voiceId === id)?.label || line.takes.find((t) => t.voiceId === id)?.label || id;
     steps = speeds(count, input.vary !== false).map((speed) => ({ id, label, speed }));
   }
   const calls = steps.filter((s) => !s.reuse).length;
@@ -1393,6 +1424,8 @@ async function mapScript(store, body2) {
   check((await stat3(input)).size <= 16 * 1024 * 1024, "Split script files over 16 MB.");
   const data = readRows(body2, (await readFile3(input, "utf8")).replace(/^\uFEFF/, ""), file);
   const custom = record(body2.fields ?? {});
+  const locales = Object.entries(record(body2.translations ?? {}));
+  check(locales.length <= 64, "Too many languages.");
   check(
     Object.keys(custom).every((key) => fields.some((f) => f === key)),
     "Unknown field mapping."
@@ -1425,6 +1458,12 @@ async function mapScript(store, body2) {
     const candidate = {
       id,
       text: value,
+      translations: locales.length ? Object.fromEntries(
+        locales.flatMap(([locale, key2]) => {
+          const translation = lookup(row, str(key2, "translation field", 256));
+          return typeof translation === "string" && translation.trim() ? [[locale, translation]] : [];
+        })
+      ) : void 0,
       source: get("source") ?? source,
       role: get("role") ?? void 0,
       scene: get("scene") ?? void 0,
@@ -1913,6 +1952,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         pid: process.pid,
         accountSetup: true,
         rounds: true,
+        redub: true,
         promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,
@@ -2111,7 +2151,7 @@ var inputs = {
   reply: ["id", "revision", "message"],
   renpy: [],
   discover: [],
-  map: ["file", "fields", "rows", "mode"],
+  map: ["file", "fields", "rows", "mode", "translations"],
   serve: [],
   start: [],
   status: [],
@@ -2123,7 +2163,7 @@ var inputs = {
   cast: ["revision", "role", "voiceId", "label", "preview"],
   keep: ["revision", "id", "path"],
   favorite: ["id", "take", "role", "voice", "enabled", "revision"],
-  round: ["id", "voices", "mode", "count", "vary", "confirm", "revision"],
+  round: ["id", "voices", "voice", "mode", "count", "vary", "confirm", "revision"],
   batch: ["role"],
   edit: ["revision", "changes"],
   list: ["id", "query", "offset", "limit"],
@@ -2211,7 +2251,7 @@ async function run(command, body2, opts) {
     const existing = await session(file);
     if (existing) {
       check(
-        existing.rounds,
+        existing.redub,
         "A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again."
       );
       check(
@@ -2219,14 +2259,14 @@ async function run(command, body2, opts) {
         "Studio is already open with different connection settings. Run studio.mjs stop before switching."
       );
       opts.open?.(existing.url);
-      return { ...existing, running: true, reused: true };
+      return { ...existing, running: true, reused: true, sceneReview: sceneReview(await store.load()) };
     }
     if (command === "start") {
-      await store.load();
+      const initial = await store.load();
       if (opts.playtest) await loadGame(store);
       const active = await background(store.root, opts);
       opts.open?.(active.url);
-      return { ...active, running: true, reused: false };
+      return { ...active, running: true, reused: false, sceneReview: sceneReview(initial) };
     }
     const server = await serveStudio(
       store,
@@ -2342,11 +2382,11 @@ stop        Close the session for this project
 account     Check sign-in and workspace without starting a login or returning credentials
 doctor      Check the optional aniwaffle CLI commands with --help (no login)
 discover    Detect engine clues and sample dialogue assets, visuals, scripts and archives
-map         Propose lines from Yarn, JSON, CSV or TSV with field mappings
+map         Propose lines from Yarn, JSON, CSV or TSV with field mappings and translations
 scan        Find likely dialogue clips without writing a manifest
 renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
-check       Validate the project, recordings and scene files
+check       Validate recordings and scenes. See sceneReview for missing cue IDs and next steps
 list        Read lines and revision. Filter with id, query, offset, limit
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
 round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md

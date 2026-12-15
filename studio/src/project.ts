@@ -131,6 +131,42 @@ function parseMember(raw: unknown): CastMember {
   }
 }
 
+function parseTranslations(raw: unknown) {
+  if (raw == null) return
+  const entries = Object.entries(record(raw))
+  check(entries.length <= 64, 'Too many languages.')
+  return Object.fromEntries(
+    entries.map(([locale, value]) => {
+      check(/^[a-zA-Z]{2,8}([-_][a-zA-Z0-9]{1,8})*$/.test(locale), 'Invalid language code.')
+      return [locale, str(value, 'translation', 5000)]
+    }),
+  )
+}
+
+// Report a project that still needs scene work even when every audio file exists.
+// The manifest only proves linkage. The agent checks motion and cue timing in game.
+export function sceneReview(state: Project) {
+  const lines = state.lines.filter((l) => l.kind === 'voice')
+  const missing = lines.filter((l) => !l.visual)
+  const moving = lines.filter((l) => l.visual?.kind === 'animation').length
+  const linked = lines.length - missing.length
+  return {
+    total: lines.length,
+    linked,
+    moving,
+    stills: linked - moving,
+    missing: missing.length,
+    missingIds: missing.slice(0, 50).map((l) => l.id),
+    ...(missing.length > 50 ? { more: missing.length - 50 } : {}),
+    status: !lines.length ? 'empty' : missing.length ? 'incomplete' : 'linked',
+    next: !lines.length
+      ? 'Map dialogue first.'
+      : missing.length
+        ? 'Scene work is incomplete. Read references/scenes.md. Trace missing cue IDs in a local copy, capture playback, and attach verified visuals with edit. Report remaining blockers.'
+        : 'Verify playback and timing in Studio. For moving scenes replace stills with verified clips when possible.',
+  }
+}
+
 export function parseLine(raw: unknown): Line {
   const r = record(raw)
   const text = str(r.text, 'text', 5000, true)
@@ -151,6 +187,7 @@ export function parseLine(raw: unknown): Line {
     originalText: r.originalText === undefined ? undefined : str(r.originalText, 'originalText', 5000, true),
     role: str(r.role, 'role', 256, true),
     visual: visual(r.visual),
+    translations: parseTranslations(r.translations),
     scene: str(r.scene, 'scene', 512, true),
     source: str(r.source, 'source', 1024, true),
     voiceId: str(r.voiceId, 'voiceId', 256, true),
@@ -392,7 +429,7 @@ export class StudioProject {
         const { take, ...fields } = change
         check(
           Object.keys(fields).every((key) =>
-            ['id', 'role', 'scene', 'visual', 'text', 'kind', 'source', 'voiceId'].includes(key),
+            ['id', 'role', 'scene', 'visual', 'text', 'kind', 'source', 'voiceId', 'translations'].includes(key),
           ),
           'Unexpected line field.',
         )
@@ -511,6 +548,7 @@ export class StudioProject {
       lines: project.lines.length,
       files: paths.size,
       visuals: media.size,
+      sceneReview: sceneReview(project),
       illustrated: project.lines.filter((l) => l.visual).length,
       castRoles: project.cast.filter((m) => m.voiceId).length,
       auditions: project.lines.reduce((total, line) => total + line.auditions.length, 0),
