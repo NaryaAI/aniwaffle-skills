@@ -796,7 +796,11 @@ async function mapScript(store, body2) {
     const source = file + "#" + (i + 1);
     const get = (name) => lookup(row, str(custom[name] ?? name, name, 256, true));
     const value = get("text"), key = get("id");
-    const id = typeof key === "number" ? String(key) : key || source;
+    check(
+      typeof key !== "number" || Number.isSafeInteger(key),
+      source + " · use quoted strings for large or non-integer cue IDs."
+    );
+    const id = typeof key === "number" ? String(key) : key === "" || key == null ? source : key;
     if (typeof value !== "string" || !value.trim()) {
       warnings.push(source + " · no literal text");
       continue;
@@ -813,6 +817,10 @@ async function mapScript(store, body2) {
       path: take || null,
       visual: typeof visual2 === "string" && visual2 ? { path: visual2, kind: visualType(visual2)?.startsWith("video/") ? "animation" : "frame" } : visual2 || void 0
     };
+    if (!candidate.path && ["sfx", "music", "unknown"].includes(String(candidate.kind))) {
+      warnings.push(source + " · skipped " + candidate.kind + " without audio");
+      continue;
+    }
     const line = parseLine(candidate);
     check(!seen.has(line.id), "Duplicate cue id: " + line.id);
     seen.add(line.id);
@@ -825,13 +833,15 @@ async function mapScript(store, body2) {
         if (error.code !== "ENOENT") throw error;
         return null;
       });
-      if (!info) {
-        warnings.push(source + " · missing " + kind + " " + path);
+      if (!info || !info.size) {
+        warnings.push(
+          source + (kind === "audio" && line.kind !== "voice" ? " · skipped " + line.kind + " · missing " : " · missing ") + kind + " " + path
+        );
         if (kind === "audio") line.path = null;
         else delete line.visual;
       }
     }
-    lines.push(line);
+    if (line.path || line.kind === "voice") lines.push(line);
   }
   return { plan: { version: 1, project: basename2(store.root), mode: body2.mode ?? "files", lines }, warnings };
 }

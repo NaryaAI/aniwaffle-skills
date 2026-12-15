@@ -661,6 +661,25 @@ describe('cross-project preparation', () => {
     expect(groupCues(lines, 'script')[0].lines.map((l) => l.id)).toEqual(['0', '1', '2', '3'])
     expect(groupCues(lines, 'scene')[0].fallback).toBe('noScene')
   })
+  it('requires exact cue IDs and skips missing non-dialogue recordings without producing invalid silent cues', async () => {
+    const file = join(dir, 'events.json')
+    await writeFile(file, '[{"id":9007199254740993,"text":"Hi"}]')
+    const map = () => call(['map', '-f', 'file=events.json'])
+    expect((await map()).error.message).toContain('quoted strings')
+    await writeFile(
+      file,
+      JSON.stringify([
+        { id: '9007199254740993', text: 'Hi' },
+        { id: 0, text: 'Zero' },
+        { kind: 'sfx', text: 'Doorbell', path: 'absent.wav' },
+        { kind: 'music', text: 'Title' },
+      ]),
+    )
+    const { plan, warnings } = (await map()).data
+    expect(plan.lines).toMatchObject([{ id: '9007199254740993' }, { id: '0' }])
+    expect(warnings).toEqual([expect.stringContaining('skipped sfx'), expect.stringContaining('skipped music')])
+    expect(await store.init(plan)).toMatchObject({ lines: 2 })
+  })
   it('reads Yarn nodes as literal dialogue and leaves commands and choices out', async () => {
     await writeFile(
       join(dir, 'story.yarn'),
