@@ -36,3 +36,18 @@ export function batchLines(project: Project, role: string) {
       (line.originalText === undefined || line.originalText === line.text),
   )
 }
+
+// A casting round compares speakers. A recording round holds the speaker and
+// script fixed. A fresh performance is deliberate even when a take exists.
+export function auditionFor(line: Line, id: string) {
+  return (
+    sampleFor(line, id) ??
+    line.takes
+      .slice()
+      .reverse()
+      .find((t) => t.voiceId === id && t.text === line.text)
+  )
+}
+export function speeds(count: number, vary: boolean) {
+  return Array.from({ length: count }, (_, i) => (vary ? Number((0.9 + (0.2 * i) / (count - 1)).toFixed(2)) : 1))
+}

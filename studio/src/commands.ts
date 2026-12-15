@@ -1,3 +1,4 @@
+import { runRound } from './rounds'
 import { dialogueOnly } from './dialogue'
 import { StudioAccount, type AccountOptions } from './bridge'
 import { batchLines, voiceFor } from './casting'
@@ -32,6 +33,8 @@ const inputs: Record<string, string[]> = {
   init: ['version', 'mode', 'project', 'cast', 'lines'],
   cast: ['revision', 'role', 'voiceId', 'label', 'preview'],
   keep: ['revision', 'id', 'path'],
+  favorite: ['id', 'take', 'role', 'voice', 'enabled', 'revision'],
+  round: ['id', 'voices', 'mode', 'count', 'vary', 'confirm', 'revision'],
   batch: ['role'],
   edit: ['revision', 'changes'],
   list: ['id', 'query', 'offset', 'limit'],
@@ -73,7 +76,7 @@ async function session(file: string, stop = false) {
   return {
     ...((await response.json()) as {
       pid: number
-      accountSetup?: boolean
+      rounds?: boolean
       promptLogin?: boolean
       origin: string | null
       workspace?: string
@@ -143,7 +146,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const existing = await session(file)
     if (existing) {
       check(
-        existing.accountSetup,
+        existing.rounds,
         'A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again.',
       )
       check(
@@ -212,6 +215,8 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
   if (command === 'renpy') return renpy(store)
   if (command === 'scan') return store.inventory()
   const state = dialogueOnly(await store.load())
+  if (command === 'favorite') return store.favorite(body)
+  if (command === 'round') return runRound(opts.api, store, state, body)
   if (command === 'keep') return store.keepAudition(state, body)
   if (command === 'batch') {
     const role = str(body.role, 'role', 256).trim()

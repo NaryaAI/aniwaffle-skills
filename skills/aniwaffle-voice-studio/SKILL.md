@@ -1,6 +1,6 @@
 ---
 name: aniwaffle-voice-studio
-description: Open Aniwaffle Voice Studio locally for games or visual novels, including silent scripts, Ren’Py, Yarn Spinner and localized dialogue tables. Check Aniwaffle sign-in and find spoken dialogue, match lines to characters, scene images and animations, cast a voice per character, design or audition voices, regenerate lines, review takes and safely put chosen recordings back into the game. Use for project-level dubbing, game voice editing, 游戏配音室, or ゲームのボイス編集.
+description: Open Aniwaffle Voice Studio locally for games or visual novels, including silent scripts, Ren’Py, Yarn Spinner and localized dialogue tables. Check Aniwaffle sign-in and find spoken dialogue, match lines to characters, scene images and animations, cast a voice per character, compare multiple voices or takes, star favorites, design voices, regenerate lines and safely put chosen recordings back into the game. Use for project-level dubbing, game voice editing, 游戏配音室, or ゲームのボイス編集.
 ---
 
 # Aniwaffle Voice Studio
@@ -29,7 +29,11 @@ Before a long extraction, run `node "$STUDIO" account --json` on the creator’s
 
 ## Casting and speech
 
-Only offer Voice Design if `doctor` reports `design` and the workspace supports it. The creator can load voices or open Voice Design in Casting, then assign a ready workspace voice. A cast change affects future generations only. Keep single-line exceptions on the line. For a batch, follow [casting and batches](references/casting.md). Generation may spend credits. Confirm scope before generating on the creator’s behalf.
+Only offer Voice Design if `doctor` reports `design` and the workspace supports it. The creator can load voices or open Voice Design in Casting, then assign a ready workspace voice. A cast change affects future generations only. Keep single-line exceptions on the line. Use the [casting and batch commands](references/casting.md) to match the creator’s goal.
+
+- To pick a character voice, use **Casting → Compare voices** for 3–5 voices reading one saved line. Reuse exact matches. To pick a performance, use **Recording → Record variations** for 3–5 fresh readings with the same voice and words. To fill untouched lines across a role, use the separate `batch` preview.
+- Preview `round` first. Show the exact text, workspace, voices or speeds, reused clips, number of paid calls and estimated submitted characters. Confirm before spending credits. Check partial results before retrying. Never auto-select.
+- Keep favorites and previously adopted voices or takes within this project. Use `favorite` to star or unstar. Browse `rounds` on the line to revisit a session. A star, a role assignment and a chosen performance are separate decisions. Only a current choice goes into Review.
 
 ## Project contract
 

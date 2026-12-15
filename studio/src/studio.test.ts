@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { runCli } from './cli'
+import { runRound } from './rounds'
 import { generate } from './speech'
 import { serveStudio } from './server'
 import { manifest, StudioProject } from './project'
@@ -833,6 +834,144 @@ describe('casting and audition workflow', () => {
     }),
   })
   const command = (name: string, input: object) => call([name, '--input', JSON.stringify(input)])
+  const voices = ['voice-a', 'local:read', 'voice-c'].map((id) => ({ id, label: id }))
+  it('plans an ordered audition, bills only missing clips and replays a completed round offline', async () => {
+    await store.init({
+      version: 1,
+      lines: [{ ...line, takes: [{ path: 'take.wav', voiceId: 'local:read', text: line.text }] }],
+    })
+    const request = { id: line.id, mode: 'voices', voices }
+    const state = await store.load()
+    const preview = await cli('round', '--input', JSON.stringify(request))
+    expect(preview).toMatchObject({ preview: true, calls: 2, characters: 14, revision: state.revision })
+    expect(preview.steps[1]).toMatchObject({ reuse: 'take.wav' })
+    const backend = api()
+    const input = { ...request, confirm: true, revision: preview.revision }
+    await expect(runRound(undefined, store, state, input)).rejects.toThrow('workspace')
+    const result = await runRound(backend, store, state, input)
+    expect(result).toMatchObject({ stopped: false, completed: 3 })
+    expect(backend.run.mock.calls.map(([, body]) => body)).toEqual([
+      { text: line.text, voiceId: 'voice-a', outputFormat: 'pcm_48000' },
+      { text: line.text, voiceId: 'voice-c', outputFormat: 'pcm_48000' },
+    ])
+    const fresh = await store.load()
+    const [a, c] = fresh.lines[0].auditions
+    const paths = [a.path, 'take.wav', c.path]
+    expect(fresh.lines[0].rounds).toMatchObject([{ requested: 3, paths }])
+    const again = await cli('round', '--offline', '--input', JSON.stringify({ ...input, revision: fresh.revision }))
+    expect(again).toMatchObject({ completed: 3, calls: 0, round: { paths } })
+    const listed = await cli('list')
+    expect(listed.choices).toEqual([])
+    expect(listed.lines[0].rounds).toHaveLength(2)
+    expect(listed.lines[0].takes).toHaveLength(1)
+    expect(listed.lines[0].auditions).toHaveLength(2)
+  })
+  it('checks the saved script, role, unique voice IDs, size and revision before the first paid call', async () => {
+    await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
+    const state = await store.load()
+    const backend = api()
+    for (const bad of [
+      { mode: 'voices', voices },
+      { mode: 'voices', voices: [voices[0], voices[0], voices[2]] },
+      { mode: 'voices', voices: voices.slice(0, 2) },
+      { mode: 'takes', count: 6 },
+      { mode: 'takes', count: 2 },
+      { mode: 'takes', count: 3.1 },
+      { mode: 'takes', vary: 'true' },
+      { mode: 'takes', voices },
+      { mode: 'takes', id: 'bye' },
+      { mode: 'other' },
+    ]) {
+      await expect(
+        runRound(backend, store, state, { id: 'hi', ...bad, confirm: true, revision: state.revision }),
+      ).rejects.toThrow()
+    }
+    await store.edit(state.revision, [{ id: 'hi', text: 'New script' }])
+    await expect(
+      runRound(backend, store, state, { id: 'hi', mode: 'takes', revision: state.revision, confirm: true }),
+    ).rejects.toMatchObject({ code: 'studio_revision_conflict' })
+    expect(backend.run).not.toHaveBeenCalled()
+  })
+  it('records the same saved words with a line override, preserving existing approvals and round history', async () => {
+    await store.init({
+      ...fixture,
+      cast: [{ role: 'Mio', voiceId: 'default' }],
+      lines: [{ ...fixture.lines[0], voiceId: 'override' }],
+    })
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const state = await store.load()
+    const backend = api()
+    const input = { mode: 'takes', id: 'hi', count: 5 }
+    expect(await runRound(backend, store, state, input)).toMatchObject({ calls: 5, characters: 30, preview: true })
+    expect(backend.run).not.toHaveBeenCalled()
+    await runRound(backend, store, state, { ...input, confirm: true, revision: state.revision })
+    const speeds = [0.9, 0.95, 1, 1.05, 1.1]
+    expect(backend.run.mock.calls.map(([, body]) => body)).toEqual(
+      speeds.map((speed) => ({ voiceId: 'override', text: 'Hello!', speed, outputFormat: 'pcm_48000' })),
+    )
+    const after = await store.load()
+    expect(after.lines[0].rounds).toMatchObject([
+      { mode: 'takes', requested: 5, paths: after.lines[0].takes.slice(1).map((t) => t.path) },
+    ])
+    expect(after.lines[0].takes.slice(1).map((t) => t.speed)).toEqual(speeds)
+    expect(after.choices).toEqual(state.choices)
+    expect(after.lines[0].auditions).toEqual([])
+    await generate(backend, store, after, { id: 'hi', confirm: true })
+    expect((await store.load()).lines[0].rounds).toEqual(after.lines[0].rounds)
+  })
+  it('keeps partial recordings on stop or error without retrying a billed step', async () => {
+    await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
+    const backend = api()
+    const input = { mode: 'takes', id: 'hi', confirm: true, vary: false, count: 4 }
+    const start = async (cancel?: () => boolean) => {
+      const state = await store.load()
+      return runRound(backend, store, state, { ...input, revision: state.revision }, cancel)
+    }
+    expect(await start(() => backend.run.mock.calls.length >= 1)).toMatchObject({ stopped: true, completed: 1 })
+    backend.run.mockImplementationOnce(backend.run.getMockImplementation()!).mockRejectedValueOnce(new Error('offline'))
+    await expect(start()).rejects.toThrow()
+    expect(backend.run).toHaveBeenCalledTimes(3)
+    const state = await store.load()
+    const takes = state.lines[0].takes.slice(1)
+    expect(takes.map((t) => t.speed)).toEqual([1, 1])
+    expect(state.lines[0].rounds).toMatchObject(takes.map((t) => ({ requested: 4, paths: [t.path] })))
+    expect(state.choices).toEqual([])
+  })
+  it('keeps project role favorites and cue favorites separate from current approvals and previously chosen clips', async () => {
+    const { revision } = await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'old', label: 'Old' }] })
+    const role = { role: 'Mio', voice: voices[0], enabled: true }
+    expect((await command('favorite', { ...role, revision })).code).toBe(0)
+    const take = { id: 'hi', take: 'take.wav', enabled: true }
+    await expect(store.favorite({ ...take, revision })).rejects.toMatchObject({ code: 'studio_revision_conflict' })
+    await store.favorite({ ...take, revision: (await store.load()).revision })
+    const before = await cli('list')
+    expect(before.choices).toEqual([])
+    expect(before.cast[0].favorites).toEqual([voices[0]])
+    expect(before.lines[0].favorites).toEqual(['take.wav'])
+    expect(before.lines[1].favorites).toBeUndefined()
+    await store.castVoice({ role: 'Mio', voiceId: 'new', revision: before.revision })
+    await store.select(await store.load(), 'hi', 'take.wav')
+    await store.favorite({ ...take, enabled: false, revision: (await store.load()).revision })
+    expect((await store.load()).choices).toHaveLength(1)
+    await store.select(await store.load(), 'hi', null)
+    const after = await cli('list')
+    expect(after.cast[0]).toMatchObject({ voiceId: 'new', used: [{ id: 'old', label: 'Old' }], favorites: [voices[0]] })
+    expect(after.lines[0]).toMatchObject({ favorites: [], used: ['take.wav'] })
+    expect(after.choices).toEqual([])
+    await store.select(await store.load(), 'hi', 'take.wav')
+    expect((await store.load()).choices).toHaveLength(1)
+  })
+  it('retains a selection made before marks existed after applying it', async () => {
+    await store.init(fixture)
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const old = await store.read('.aniwaffle/selection.json')
+    await store.write('.aniwaffle/selection.json', { ...old, marks: undefined })
+    const plan = await changeFiles(store, false)
+    await changeFiles(store, false, plan.confirm)
+    const after = await store.load()
+    expect(after.choices).toEqual([])
+    expect(after.lines[0].used).toEqual(['take.wav'])
+  })
   it('inherits by named voice role only and keeps project overrides, artwork and approved audio across recasts', async () => {
     await writeFile(join(dir, 'mio.png'), 'mio')
     await store.init({
@@ -869,7 +1008,7 @@ describe('casting and audition workflow', () => {
     expect((await cli('list', '-f', 'id=solo')).lines[0].effectiveVoiceId).toBe('a')
     expect((await command('cast', { role: 'Mio', voiceId: null, revision })).code).toBe(0)
     const after = await cli('list')
-    expect(after.cast).toEqual([{ role: 'Mio', portrait: 'mio.png' }])
+    expect(after.cast).toEqual([{ role: 'Mio', portrait: 'mio.png', used: [{ id: 'a', label: 'Warm' }] }])
     expect(after.choices).toEqual(before.choices)
     expect(after.lines[2].effectiveVoiceId).toBe('')
   })
@@ -1116,6 +1255,7 @@ fail('unsupported')
       })
       expect(await cli('status')).toMatchObject({ pid, workspace: 'b', promptLogin: false })
       const stale = { connection: state.connection, revision: state.revision, confirm: true }
+      expect((await send('round', { ...stale, mode: 'takes', requestId: 'request' })).status).toBe(409)
       expect((await send('generate', stale)).status).toBe(409)
       expect((await send('generate', { ...stale, batchRole: 'Mio' })).status).toBe(409)
       expect((await send('design', { ...stale, action: 'design' })).status).toBe(409)

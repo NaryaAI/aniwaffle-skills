@@ -1,4 +1,12 @@
+export interface Round {
+  key: string
+  mode: 'voices' | 'takes'
+  paths: string[]
+  requested: number
+}
+
 export interface Take {
+  speed?: number
   path: string
   label: string
   text: string
@@ -11,6 +19,8 @@ export interface Visual {
 }
 
 export interface CastMember {
+  favorites?: Voice[]
+  used?: Voice[]
   role: string
   voiceId?: string
   label?: string
@@ -18,6 +28,9 @@ export interface CastMember {
 }
 
 export interface Line {
+  favorites?: string[]
+  used?: string[]
+  rounds?: Round[]
   originalText?: string
   auditions: Take[]
   id: string

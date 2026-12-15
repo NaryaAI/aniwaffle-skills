@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { CastMember, Line, Voice, StudioState, Take } from '../types'
-import { roleOf, sampleFor } from '../casting'
+import { CompareBar, Star, useCollection, useCompare } from './Compare'
+import { roleOf, auditionFor } from '../casting'
 import { request } from './api'
 import { Icon } from './Icons'
 import { Track } from './Track'
@@ -56,6 +57,9 @@ interface Props {
   design: () => void
   assign: (voice: Voice | null) => void
   audition: (voice: Voice) => void
+  roundKey?: string
+  compare: () => void
+  favorite: (voice: Voice, enabled: boolean) => void
   keep: (sample: Take) => void
   dirty: boolean
   desk: () => void
@@ -153,6 +157,9 @@ export function Casting({
   setup,
   assign,
   audition,
+  roundKey,
+  compare,
+  favorite,
   keep,
   dirty,
   desk,
@@ -162,14 +169,52 @@ export function Casting({
   const member = state.cast.find((c) => c.role === role)
   const [candidate, setCandidate] = useState('')
   const [query, setQuery] = useState('')
-  const [limit, setLimit] = useState(6)
   const [manual, showManual] = useState(false)
-  const matching = voices.filter((v) => (v.id + ' ' + v.label).toLowerCase().includes(query.toLowerCase().trim()))
-  const active =
-    matching.find((v) => v.id === candidate) ?? matching.find((v) => v.id === member?.voiceId) ?? matching[0]
-  const assigned = active && active.id === member?.voiceId
+  const { root, pair, stop, listenAll, error, against, hashes, ready, played } = useCompare()
+  const favorites = new Set(member?.favorites?.map((v) => v.id))
+  const prior = new Set(member?.used?.map((v) => v.id))
+  const collection = useCollection(
+    (line.rounds ?? []).filter((r) => r.mode === 'voices'),
+    !!(member?.voiceId || prior.size || favorites.size),
+    roundKey,
+  )
+  const { round, group, stars, limit, more } = collection
+  const clips = new Map([...line.takes, ...line.auditions].map((t) => [t.path, t]))
+  const roundItems = new Map<string, Take>()
+  for (const path of round?.paths ?? []) {
+    const clip = clips.get(path)
+    if (clip?.voiceId) roundItems.set(clip.voiceId, clip)
+  }
+  const sampleOf = (v: Voice) => roundItems.get(v.id) ?? auditionFor(line, v.id)
+  const byId = new Map(voices.map((v) => [v.id, v]))
+  const current = member?.voiceId ? byId.get(member.voiceId) : undefined
+  const matching = (
+    round ? [...roundItems.keys()].map((id) => byId.get(id)).filter((v): v is Voice => !!v) : voices
+  ).filter(
+    (v) =>
+      v !== current &&
+      (!stars || favorites.has(v.id)) &&
+      (group !== 'saved' || favorites.has(v.id) || prior.has(v.id)) &&
+      (v.id + ' ' + v.label).toLowerCase().includes(query.toLowerCase().trim()),
+  )
   const visible = matching.slice(0, limit)
-  if (active && !visible.includes(active)) visible.unshift(active)
+  if (current) visible.unshift(current)
+  const active = visible.find((v) => v.id === candidate) ?? visible[0]
+  const assigned = active && active.id === member?.voiceId
+  const paths = (
+    round
+      ? [...roundItems.keys()].map((id) => visible.find((v) => v.id === id)).filter((v): v is Voice => !!v)
+      : visible
+  )
+    .filter((v) => !stars || favorites.has(v.id))
+    .map((v) => sampleOf(v)?.path)
+    .filter((p): p is string => !!p)
+  function changeView() {
+    stop()
+    root.current?.querySelectorAll('audio').forEach((a) => a.pause())
+    setCandidate('')
+    setQuery('')
+  }
   return (
     <div className="casting">
       <section className={'hero tone' + ((role.codePointAt(0) ?? 0) % 3)}>
@@ -189,10 +234,20 @@ export function Casting({
           <p className="quote">{line.text || line.scene || line.id}</p>
         </div>
       </section>
-      <section className="audition">
+      <section className="audition" ref={root}>
         <div className="sectionHead line">
           <h2>{t('voiceOptions')}</h2>
           <div className="tools">
+            {paths.length > 1 && (
+              <button
+                className="link compare"
+                disabled={!pair && !paths.every((p) => hashes.get(p))}
+                onClick={() => listenAll(paths)}
+              >
+                <Icon name="headphones" />
+                {t(pair ? 'stop' : 'listenAll')} · {paths.length}
+              </button>
+            )}
             <button className="link load" disabled={busy} onClick={state.origin ? load : setup}>
               <Icon name="reload" />
               {t('voices')}
@@ -201,9 +256,22 @@ export function Casting({
               <Icon name="spark" />
               {t('design')}
             </button>
+            <button className="primary voiceRound" disabled={busy || dirty || !line.text.trim()} onClick={compare}>
+              <Icon name="layers" />
+              {t('tryVoices')}
+            </button>
           </div>
         </div>
-        {voices.length > 6 && (
+        {dirty && <small>{t('saveRound')}</small>}
+        {error && <p role="alert">{t('badAudio')}</p>}
+        <CompareBar
+          casting
+          t={t}
+          against={against(current && sampleOf(current)?.path, paths)}
+          collection={collection}
+          stop={changeView}
+        />
+        {!round && voices.length > 6 && (
           <input
             type="search"
             className="query voiceFilter"
@@ -211,27 +279,33 @@ export function Casting({
             aria-label={t('filterVoices')}
             placeholder={t('filterVoices')}
             onChange={(e) => {
+              stop()
               setQuery(e.target.value)
-              setLimit(6)
+              more(6)
             }}
           />
         )}
         <div className="takes">
-          {!matching.length && <p className="callout">{t(query ? 'filterEmpty' : 'noSamples')}</p>}
+          {!visible.length && (
+            <p className="callout">{t(query ? 'filterEmpty' : voices.length ? 'savedEmpty' : 'noSamples')}</p>
+          )}
           {visible.map((v, i) => {
-            const sample =
-              sampleFor(line, v.id) ??
-              line.takes
-                .slice()
-                .reverse()
-                .find((t) => t.text === line.text && t.voiceId === v.id)
+            const sample = sampleOf(v)
             const meta = (
               <div className="trackName" title={v.label + ' · ' + v.id}>
                 <b>
                   {v.label}
                   {v.id === member?.voiceId && <small className="bound">{t('assigned')}</small>}
                 </b>
-                <span>{v.id.startsWith('local:') ? t('localOnly') : v.label === v.id ? t('actor') : v.id}</span>
+                <span>
+                  {v !== current && prior.has(v.id)
+                    ? t('usedBefore')
+                    : v.id.startsWith('local:')
+                      ? t('localOnly')
+                      : v.label === v.id
+                        ? t('actor')
+                        : v.id}
+                </span>
               </div>
             )
             return (
@@ -251,8 +325,10 @@ export function Casting({
                     track="b"
                     title={v.label}
                     t={t}
+                    onInteract={stop}
                     onStart={() => setCandidate(v.id)}
-                    autoplay={auto === sample.path}
+                    onReady={ready(sample.path)}
+                    autoplay={auto === sample.path && !played.current.has(auto)}
                   >
                     {meta}
                   </Track>
@@ -274,6 +350,13 @@ export function Casting({
                     </button>
                   </>
                 )}
+                <Star
+                  disabled={busy}
+                  t={t}
+                  label={v.label}
+                  on={favorites.has(v.id)}
+                  toggle={() => favorite(v, !favorites.has(v.id))}
+                />
                 <button
                   className="radio"
                   aria-pressed={active?.id === v.id}
@@ -286,10 +369,15 @@ export function Casting({
             )
           })}
         </div>
+        {round && [...roundItems.values()].some((t) => t.text !== line.text) && (
+          <p className="prior">
+            {t('otherText')} · {[...roundItems.values()][0]?.text}
+          </p>
+        )}
         <AuditionHistory key={line.id} {...{ line, t, keep, busy, dirty }} />
         <div className="minorActions">
           {matching.length > limit && (
-            <button className="link" onClick={() => setLimit(limit + 6)}>
+            <button className="link" onClick={() => more(limit + 6)}>
               {t('showMore')}
             </button>
           )}
@@ -330,7 +418,14 @@ export function Casting({
               <Icon name="next" />
             </button>
           ) : (
-            <button className="primary assign" disabled={busy} onClick={() => assign(active)}>
+            <button
+              className="primary assign"
+              disabled={busy}
+              onClick={() => {
+                stop()
+                assign(active)
+              }}
+            >
               <Icon name="check" />
               {t('assign')}
             </button>

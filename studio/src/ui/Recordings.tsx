@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { CompareBar, Star, useCollection, useCompare } from './Compare'
+import { useEffect, useState, useRef } from 'react'
 import type { Choice, Line, Take } from '../types'
 import type { Translate } from './language'
 import { Icon } from './Icons'
@@ -14,24 +15,43 @@ interface Props {
   auto?: string
   canAdvance: boolean
   next: () => void
+  roundKey?: string
+  favorite: (take: Take, enabled: boolean) => void
   choose: Choose
 }
-export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next, choose }: Props) {
-  const root = useRef<HTMLElement>(null)
-  const [hashes, setHashes] = useState(new Map<string, string>())
-  const [limit, setLimit] = useState(6)
+export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next, choose, roundKey, favorite }: Props) {
+  const { root, pair, error, stop, listenAll, against, hashes, ready, played } = useCompare()
   const [last, heard] = useState<string>()
-  const [pair, pairing] = useState(false)
-  const [error, bad] = useState(false)
-  const controller = useRef<AbortController | undefined>(undefined)
   const versions = line.takes.slice().reverse()
-  const visible = versions.slice(0, limit)
   const chosen = versions.find((v) => v.path === choice?.take && choice.path === line.path)
-  if (chosen && !visible.includes(chosen)) visible.push(chosen)
+  const starred = new Set(line.favorites)
+  const used = new Set(line.used)
+  const collection = useCollection(
+    (line.rounds ?? []).filter((r) => r.mode === 'takes'),
+    !!(chosen || starred.size || used.size) && !auto,
+    roundKey,
+  )
+  const { round, group, stars, limit, more } = collection
+  const filtered = (
+    round ? round.paths.map((path) => line.takes.find((t) => t.path === path)).filter((t): t is Take => !!t) : versions
+  ).filter(
+    (t) =>
+      t !== chosen && (!stars || starred.has(t.path)) && (group !== 'saved' || starred.has(t.path) || used.has(t.path)),
+  )
+  const shown = filtered.slice(0, limit)
+  const visible = chosen ? [chosen, ...shown] : shown
+  const newest = !line.path && !chosen ? versions[0] : undefined
   const intended = visible.find((t) => t.path === last) ?? visible[0]
   const advanceOnly = chosen && (!last || chosen === intended)
-  const ready = (path: string) => (hash: string) =>
-    setHashes((old) => (old.get(path) === hash ? old : new Map(old).set(path, hash)))
+  const previous = useRef(choice?.take)
+  useEffect(() => {
+    if (auto) collection.select('all')
+  }, [auto])
+  useEffect(() => {
+    if (choice?.take && choice.take !== previous.current) collection.select('saved')
+    previous.current = choice?.take
+  }, [choice?.take])
+
   const original = line.path ? hashes.get(line.path) : null
   function reviewed(take: Take) {
     const hash = hashes.get(take.path)
@@ -41,59 +61,17 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
   const stale =
     choice &&
     (!chosen || (prior && (prior.originalSha256 !== choice.originalSha256 || prior.takeSha256 !== choice.takeSha256)))
-  function stop() {
-    if (!controller.current) return
-    controller.current.abort()
-    controller.current = undefined
+  const paths = round
+    ? round.paths.filter((path) => visible.some((t) => t.path === path) && (!stars || starred.has(path)))
+    : [
+        ...(line.path && !stars ? [line.path] : []),
+        ...visible.filter((t) => !stars || starred.has(t.path)).map((t) => t.path),
+      ]
+  function changeView() {
+    stop()
     for (const a of root.current?.querySelectorAll('audio') ?? []) a.pause()
-    pairing(false)
+    heard(undefined)
   }
-  // No outstanding end handler may start playback after switching cues or opening a dialog.
-  useEffect(() => {
-    const cancel = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') stop()
-    }
-    document.addEventListener('keydown', cancel)
-    document.addEventListener('studio:pause', stop)
-    return () => {
-      controller.current?.abort()
-      document.removeEventListener('studio:pause', stop)
-      document.removeEventListener('keydown', cancel)
-    }
-  }, [])
-  useEffect(() => {
-    if (busy) stop()
-  }, [busy])
-  function listenAll() {
-    if (controller.current) {
-      stop()
-      return
-    }
-    const audio = Array.from(root.current!.querySelectorAll('audio'))
-    const { signal } = (controller.current = new AbortController())
-    pairing(true)
-    bad(false)
-    function play(i: number) {
-      if (signal.aborted) return
-      const item = audio[i]
-      if (!item) {
-        stop()
-        return
-      }
-      const fail = () => {
-        if (!signal.aborted) {
-          bad(true)
-          stop()
-        }
-      }
-      item.addEventListener('ended', () => play(i + 1), { once: true, signal })
-      item.addEventListener('error', fail, { once: true, signal })
-      item.currentTime = 0
-      item.play().catch(fail)
-    }
-    play(0)
-  }
-  const paths = [...(line.path ? [line.path] : []), ...visible.map((v) => v.path)]
   const number = (take: Take) => String(versions.length - versions.indexOf(take)).padStart(2, '0')
   return (
     <section className="performances" ref={root}>
@@ -106,13 +84,24 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
           <button
             className="link compare"
             disabled={!pair && !paths.every((path) => hashes.get(path))}
-            onClick={listenAll}
+            onClick={() => listenAll(paths)}
           >
             <Icon name="headphones" />
             {t(pair ? 'stop' : 'listenAll')} · {paths.length}
           </button>
         )}
       </div>
+      {versions.length > 0 && (
+        <CompareBar
+          t={t}
+          against={against(
+            chosen?.path,
+            shown.map((t) => t.path),
+          )}
+          collection={collection}
+          stop={changeView}
+        />
+      )}
       {(error || stale) && <p className="warning">{t(error ? 'badAudio' : 'stale')}</p>}
       <div className="takes">
         {line.path && (
@@ -133,8 +122,8 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
             </Track>
           </div>
         )}
-        {visible.map((take) => (
-          <div className="takeGroup" key={take.path}>
+        {[...visible, ...(newest && !visible.includes(newest) ? [newest] : [])].map((take) => (
+          <div className="takeGroup" hidden={!visible.includes(take)} key={take.path}>
             <div className={'record take' + (take === chosen ? ' focused' : '')} data-tone={take.voiceId ? 0 : 1}>
               <Track
                 id={line.id}
@@ -145,15 +134,26 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
                 onInteract={stop}
                 onReady={ready(take.path)}
                 onStart={() => heard(take.path)}
-                autoplay={auto === take.path}
+                autoplay={auto === take.path && !played.current.has(auto)}
               >
                 <div className="trackName" title={take.label + ' · ' + take.path}>
                   <b>
                     {t('takeNo')} {number(take)}
                   </b>
-                  <span>{take.label}</span>
+                  <span>
+                    {take !== chosen && used.has(take.path) && t('usedBefore') + ' · '}
+                    {take.label}
+                    {take.speed ? ' · ' + take.speed.toFixed(2) + '×' : ''}
+                  </span>
                 </div>
               </Track>
+              <Star
+                t={t}
+                label={t('takeNo') + ' ' + number(take)}
+                on={starred.has(take.path)}
+                disabled={busy}
+                toggle={() => favorite(take, !starred.has(take.path))}
+              />
               <button
                 className="use"
                 disabled={busy || (take !== chosen && !reviewed(take))}
@@ -171,7 +171,7 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
                     {t('chosen')}
                   </>
                 ) : (
-                  t('choose')
+                  t(used.has(take.path) ? 'restoreTake' : 'choose')
                 )}
               </button>
             </div>
@@ -183,12 +183,13 @@ export function Recordings({ line, text, choice, t, busy, auto, canAdvance, next
           </div>
         ))}
       </div>
-      {versions.length > limit && (
+      {!shown.length && versions.length > Number(!!chosen) && <p className="muted">{t('savedEmpty')}</p>}
+      {filtered.length > limit && (
         <button
           className="link"
           onClick={() => {
             stop()
-            setLimit(limit + 6)
+            more(limit + 6)
           }}
         >
           {t('showMore')}

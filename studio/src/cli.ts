@@ -29,6 +29,8 @@ init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate the project, recordings and scene files
 list        Read lines and revision. Filter with id, query, offset, limit
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
+round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md
+favorite    Star a role voice or a line recording with revision and enabled
 batch       Preview eligible lines for one role without generating or spending
 keep        Reuse a matching audition as a take with revision, id and path
 edit        Apply revision + changes[] to mapped script lines
@@ -124,7 +126,9 @@ export async function runCli({
       return 0
     }
     if (cmd === 'generate') check(body.confirm === true, 'Generation can use credits. Confirm first.')
-    const api = v.online || cmd === 'generate' ? await connect(options.env, v.org, v.origin) : undefined
+    const paidRound = cmd === 'round' && body.confirm === true && !!v.org
+    check(!v.offline || !paidRound, 'Offline rounds can only reuse local audio. Omit --org.')
+    const api = v.online || cmd === 'generate' || paidRound ? await connect(options.env, v.org, v.origin) : undefined
     result(
       await runStudio(cmd, body, {
         dir: v.dir,

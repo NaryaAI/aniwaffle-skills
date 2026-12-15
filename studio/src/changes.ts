@@ -112,6 +112,36 @@ async function verify(store: StudioProject, change: Change) {
   return { before, after }
 }
 
+// Old Studio versions only recorded the current choice. When applying one
+// of those choices, keep it in history before clearing the approval.
+async function afterApply(store: StudioProject, files: Change[]) {
+  const saved = await store.read(selection)
+  if (!saved) return
+  const marks = list(saved.marks ?? [], 'recording marks').map(record)
+  const lines = list(saved.lines, 'selection').filter((raw) => {
+    const item = record(raw)
+    if (
+      !files.some(
+        (file) =>
+          file.path === item.path &&
+          file.take === item.take &&
+          file.before === item.originalSha256 &&
+          file.after === item.takeSha256,
+      )
+    )
+      return true
+    let entry = marks.find((m) => m.id === item.id && m.original === item.path)
+    if (!entry) {
+      entry = { id: item.id, original: item.path }
+      marks.push(entry)
+    }
+    const used = list(entry.used ?? [], 'previous takes')
+    if (!used.includes(item.take)) entry.used = list([item.take, ...used], 'previous takes')
+    return false
+  })
+  return { ...saved, lines, marks: list(marks, 'recording marks') }
+}
+
 // Both operations preview by default. The confirmation identifies the exact paths
 // and bytes reviewed in the terminal, independently of browser state.
 export async function changeFiles(store: StudioProject, undo: boolean, confirm?: unknown) {
@@ -122,6 +152,7 @@ export async function changeFiles(store: StudioProject, undo: boolean, confirm?:
   for (const file of files) await verify(store, file)
   if (confirm === undefined) return { action, files, confirm: fingerprint, preview: true }
   check(confirm === fingerprint, 'Plan changed. Preview it again.')
+  const remaining = undo ? undefined : await afterApply(store, files)
   const run = randomUUID()
   const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }))
   if (!undo) {
@@ -137,23 +168,6 @@ export async function changeFiles(store: StudioProject, undo: boolean, confirm?:
     await store.replace(file.path, after, mode)
   }
   await store.write(history, { run, files: journal, state: undo ? 'undone' : 'applied' })
-  if (!undo) {
-    const saved = await store.read(selection)
-    // A completed batch must not leave old hashes queued for the next apply.
-    if (saved)
-      await store.write(selection, {
-        ...saved,
-        lines: list(saved.lines, 'selection').filter((raw) => {
-          const item = record(raw)
-          return !files.some(
-            (file) =>
-              file.path === item.path &&
-              file.take === item.take &&
-              file.before === item.originalSha256 &&
-              file.after === item.takeSha256,
-          )
-        }),
-      })
-  }
+  if (remaining) await store.write(selection, remaining)
   return { action, files, preview: false }
 }

@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile 
 import { basename, extname, join, resolve } from 'node:path'
 import { StudioError } from './error'
 import { roleOf } from './casting'
-import type { CastMember, Choice, Line, Project, Take, Visual } from './types'
+import type { CastMember, Choice, Line, Project, Take, Visual, Voice, Round } from './types'
 
 export const manifest = '.aniwaffle/manifest.json'
 export const history = '.aniwaffle/last-apply.json'
@@ -99,12 +99,18 @@ export function parseTake(raw: unknown, defaultText: string): Take {
   const path = audioPath(t.path)
   return {
     path,
+    ...(typeof t.speed === 'number' && t.speed > 0 ? { speed: t.speed } : {}),
     label: str(t.label, 'label', 256, true) || basename(path),
     text: t.text === undefined ? defaultText : str(t.text, 'text', 5000, true),
     voiceId: str(t.voiceId, 'voiceId', 256, true) || undefined,
   }
 }
 
+export function parseVoice(raw: unknown): Voice {
+  const v = record(raw)
+  const id = str(v.id, 'voice ID', 256)
+  return { id, label: str(v.label, 'voice name', 256, true) || id }
+}
 function parseMember(raw: unknown): CastMember {
   const m = record(raw)
   const role = str(m.role, 'role', 256).trim()
@@ -115,7 +121,14 @@ function parseMember(raw: unknown): CastMember {
     parts(portrait)
     check(visualType(portrait)?.startsWith('image/'), 'Expected a portrait image.')
   }
-  return { role, voiceId, label, portrait }
+  return {
+    role,
+    voiceId,
+    label,
+    portrait,
+    ...(m.favorites ? { favorites: list(m.favorites, 'favorite voices').map(parseVoice) } : {}),
+    ...(m.used ? { used: list(m.used, 'previous voices').map(parseVoice) } : {}),
+  }
 }
 
 export function parseLine(raw: unknown): Line {
@@ -325,7 +338,14 @@ export class StudioProject {
       )
       const members = list(data.cast ?? [], 'cast').map(record)
       const index = members.findIndex((m) => parseMember(m).role === role)
-      const member = { ...members[index], role, voiceId, label }
+      const prior = current.cast.find((m) => m.role === role)
+      const member: Record<string, unknown> = { ...members[index], role, voiceId, label }
+      if (prior?.voiceId && prior.voiceId !== voiceId) {
+        member.used = [
+          { id: prior.voiceId, label: prior.label || prior.voiceId },
+          ...(prior.used ?? []).filter((v) => v.id !== prior.voiceId),
+        ]
+      }
       if (index === -1) members.push(member)
       else members[index] = member
       data.cast = members
@@ -425,7 +445,30 @@ export class StudioProject {
         if (take.path !== line.path && !target.some((t) => t.path === take.path)) target.push(take)
       }
     }
+    for (const item of list(generated?.rounds ?? [], 'rounds')) {
+      const r = record(item)
+      const line = keys.get(str(r.id, 'line', 1024))
+      if (!line || r.original !== line.path) continue
+      check(r.mode === 'voices' || r.mode === 'takes', 'Invalid round type.')
+      const paths = list(r.paths, 'round recordings', 5).map(audioPath)
+      check(
+        typeof r.requested === 'number' &&
+          Number.isInteger(r.requested) &&
+          r.requested >= 3 &&
+          r.requested <= 5 &&
+          paths.length <= r.requested,
+        'Invalid round size.',
+      )
+      ;(line.rounds ??= []).push({ key: str(r.key, 'round', 64), mode: r.mode, paths, requested: r.requested })
+    }
     const saved = await this.read(selection)
+    for (const item of list(saved?.marks ?? [], 'recording marks')) {
+      const mark = record(item)
+      const l = keys.get(str(mark.id, 'line', 1024))
+      if (!l || mark.original !== l.path) continue
+      l.favorites = list(mark.favorites ?? [], 'favorite takes').map(audioPath)
+      l.used = list(mark.used ?? [], 'previous takes').map(audioPath)
+    }
     const choices = list(saved?.lines ?? [], 'selection').map(parseChoice)
     check(new Set(choices.map((c) => c.id)).size === choices.length, 'Duplicate selection.')
     const project = str(data?.project, 'project', 256, true) || basename(this.root)
@@ -484,6 +527,54 @@ export class StudioProject {
       revision: project.revision,
     }
   }
+  // Keep review metadata separate from the list of approved replacements.
+  // Assignments and their prior values commit together under the same file lock.
+  private async writeReview(state: Project, line: Line, choices: Choice[], favorites: string[], used: string[]) {
+    const old = await this.read(selection)
+    const marks = list(old?.marks ?? [], 'recording marks').filter(
+      (m) => record(m).id !== line.id || record(m).original !== line.path,
+    )
+    marks.push({ id: line.id, original: line.path, favorites, used })
+    list(marks, 'recording marks')
+    await this.write(selection, { ...old, version: 1, project: state.project, mode: state.mode, lines: choices, marks })
+  }
+
+  async favorite(input: Record<string, unknown>) {
+    return this.mutate(async () => {
+      const full = await this.load()
+      assertRevision(full, input.revision)
+      const enabled = input.enabled
+      check(typeof enabled === 'boolean', 'Set enabled to true or false.')
+      if (input.role !== undefined) {
+        check(input.id === undefined && input.take === undefined, 'Choose a voice or a take.')
+        const role = str(input.role, 'role', 256).trim()
+        check(role && full.lines.some((l) => roleOf(l) === role), 'Unknown voice role.')
+        const data = await this.read(manifest)
+        check(data, 'Create a manifest with roles first.')
+        const voice = parseVoice(input.voice)
+        const old = full.cast.find((m) => m.role === role)
+        const favorites = (old?.favorites ?? []).filter((v) => v.id !== voice.id)
+        if (enabled) favorites.unshift(voice)
+        const cast = list(data.cast ?? [], 'cast').map(record)
+        const member = cast.find((m) => parseMember(m).role === role)
+        if (member) member.favorites = favorites
+        else cast.push({ role, favorites })
+        data.cast = cast
+        await this.load(data)
+        await this.write(manifest, data)
+      } else {
+        check(input.voice === undefined, 'Provide a role for a favorite voice.')
+        const line = full.lines.find((l) => l.kind === 'voice' && l.id === input.id)
+        const take = line?.takes.find((t) => t.path === input.take)
+        check(line && take, 'Unknown take.')
+        const favorites = (line.favorites ?? []).filter((path) => path !== take.path)
+        if (enabled) favorites.unshift(take.path)
+        await this.writeReview(full, line, full.choices, favorites, line.used ?? [])
+      }
+      return { revision: (await this.load()).revision }
+    })
+  }
+
   async select(
     state: Project,
     id: string,
@@ -522,12 +613,16 @@ export class StudioProject {
     await this.mutate(async () => {
       const current = await this.load()
       assertRevision(current, state.revision)
-      await this.write(selection, {
-        version: 1,
-        project: state.project,
-        mode: state.mode,
-        lines: [...current.choices.filter((c) => c.id !== id), ...choices],
-      })
+      const line = current.lines.find((l) => l.id === id)!
+      const previous = current.choices.find((c) => c.id === id && c.path === line.path)
+      const used = new Set([...(path ? [path] : []), ...(previous ? [previous.take] : []), ...(line.used ?? [])])
+      await this.writeReview(
+        current,
+        line,
+        [...current.choices.filter((c) => c.id !== id), ...choices],
+        line.favorites ?? [],
+        [...used],
+      )
     })
   }
   async keepAudition(state: Project, input: Record<string, unknown>) {
@@ -541,27 +636,48 @@ export class StudioProject {
     return { revision, take }
   }
 
-  private async nextRecordings(line: Line, take: Take, audition: boolean) {
+  private async nextRecordings(line: Line, take?: Take, audition = false, round?: Round) {
     const previous = await this.read(recordings)
-    const takes = list(previous?.takes ?? [], 'generated takes', 9999)
-    return {
-      version: 1,
-      takes: [...takes, { id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) }],
+    const takes = list(previous?.takes ?? [], 'generated takes', take ? 9999 : 10000)
+    if (take) takes.push({ id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) })
+    const next: Record<string, unknown> = { ...previous, version: 1, takes }
+    if (round) {
+      const rounds = list(previous?.rounds ?? [], 'rounds')
+      const index = rounds.findIndex((row) => record(row).key === round.key)
+      const entry = { id: line.id, original: line.path, ...round }
+      if (index === -1) rounds.push(entry)
+      else rounds[index] = entry
+      next.rounds = list(rounds, 'rounds')
     }
+    return next
+  }
+  async saveRound(line: Line, round: Round, expected: string) {
+    return this.mutate(async () => {
+      assertRevision(await this.load(), expected)
+      await this.write(recordings, await this.nextRecordings(line, undefined, false, round))
+      return (await this.load()).revision
+    })
   }
   // All cues share a revision and index. Keep edits available while the CLI is
   // waiting for speech. Check index capacity and revision before incurring cost.
-  async withGeneration<T>(line: Line, take: Take, audition: boolean, expected: string, work: () => Promise<T>) {
+  async withGeneration<T>(
+    line: Line,
+    take: Take,
+    audition: boolean,
+    expected: string,
+    work: () => Promise<T>,
+    round?: Round,
+  ) {
     return this.exclusive('.aniwaffle/generation.lock', async () => {
-      encodeProjectFile(await this.nextRecordings(line, take, audition))
+      encodeProjectFile(await this.nextRecordings(line, take, audition, round))
       assertRevision(await this.load(), expected)
       return work()
     })
   }
-  async saveTake(line: Line, take: Take, expected?: string, audition = false) {
+  async saveTake(line: Line, take: Take, expected?: string, audition = false, round?: Round) {
     return this.mutate(async () => {
       if (expected !== undefined) assertRevision(await this.load(), expected)
-      await this.write(recordings, await this.nextRecordings(line, take, audition))
+      await this.write(recordings, await this.nextRecordings(line, take, audition, round))
       return (await this.load()).revision
     })
   }

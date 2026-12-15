@@ -25,6 +25,37 @@ For Voice Design, use the Casting dialog when the CLI and workspace support it. 
 
 Use `node "$STUDIO" keep --input '{"revision":"REV","id":"intro","path":"RETURNED_PATH"}' --json` to reuse a matching audition as a take without another synthesis. It must match the saved text. The creator still chooses a take separately. Preserve the original transcript when revising dialogue.
 
+## Compare one line in rounds
+
+Save the dialogue first. Read `node "$STUDIO" list -f id=intro --json` and check the role, exact words, existing clips, override and effective voice. A round never assigns a role or selects a take. Pick one of these free previews.
+
+- **Casting → Compare voices** tries 3–5 different voices on the same saved line for a named role. Use real IDs from the workspace or this project. Matching auditions and takes are reused by line, exact text and voice ID. Local IDs require a matching recording.
+
+  ```sh
+  node "$STUDIO" round --input '{"mode":"voices","id":"intro","voices":[{"id":"A","label":"Warm"},{"id":"B","label":"Bright"},{"id":"C","label":"Low"}]}' --json
+  ```
+
+- **Recording → Record variations** requests 3–5 fresh performances with the line’s effective workspace voice. A line override takes priority. The default spreads speeds from 0.90× to 1.10×. Set `vary` to false to keep 1.00× throughout. Repeated synthesis at the same settings can sound identical.
+
+  ```sh
+  node "$STUDIO" round --input '{"mode":"takes","id":"intro","count":3,"vary":true}' --json
+  ```
+
+Show the line, ordered voices or speeds, reused paths, workspace, `calls` and `characters`. Characters measure text submitted across new calls. Actual billing depends on the workspace. For paid calls, get approval for this exact plan, then run the same command with `--org WORKSPACE_ID` and add `"revision":"REV","confirm":true` to the **original input** using the preview revision. If every voice has a matching clip, use the same confirmation fields with `--offline` and omit `--org`. Do not send the returned plan as input.
+
+Studio saves each finished clip. Its stop button lets the current request finish. If the project or workspace changes or a call fails, inspect the latest list and usage before considering another round. Never automatically repeat a billed request. The latest group opens after a round. Use the clock menu to revisit earlier rounds, including partial ones. Play in order, star a candidate while listening, or switch between it and the pinned choice. Assign a voice with `cast`, reuse a matching audition with `keep`, or approve a performance separately with `choose` only when requested.
+
+## Keep a project shortlist
+
+**Starred & used** shows the current choice first and keeps earlier choices available for reuse. The star filter keeps the current choice for comparison. Role stars apply to that character in this project. Take stars apply to one cue, including imported recordings. Stars never put clips in Review. Only current `choices` drive playtest and handoff.
+
+```sh
+node "$STUDIO" favorite --input '{"role":"Mio","voice":{"id":"A","label":"Warm"},"enabled":true,"revision":"REV"}' --json
+node "$STUDIO" favorite --input '{"id":"intro","take":"PATH","enabled":true,"revision":"NEXT_REV"}' --json
+```
+
+Use the returned revision for the next edit. Set `enabled` to false to unstar. Read `favorites` and `used` on cast entries (voice objects) and lines (take paths). A line’s `rounds` hold ordered paths, requested size and mode. Treat missing fields as empty. Preserve this metadata when reconciling an older project. Keep it local to the game.
+
 ## Fill untouched lines
 
 1. Run `node "$STUDIO" batch --input '{"role":"Mio"}' --json` for a free preview. It returns the default voice, revision and ordered IDs with text. It excludes other roles, line overrides, saved script changes, originals, takes, choices and matching auditions. Local-only voices have no synthesis queue. The CLI sees saved edits only. Prefer the in-app review if the creator has unsaved text.

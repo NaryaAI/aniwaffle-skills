@@ -76,6 +76,12 @@ function batchLines(project, role) {
     (line) => roleOf(line) === role && !line.voiceId && line.text.trim() && !line.path && !line.takes.length && !selected.has(line.id) && !sampleFor(line, voiceId) && (line.originalText === void 0 || line.originalText === line.text)
   );
 }
+function auditionFor(line, id) {
+  return sampleFor(line, id) ?? line.takes.slice().reverse().find((t) => t.voiceId === id && t.text === line.text);
+}
+function speeds(count, vary) {
+  return Array.from({ length: count }, (_, i) => vary ? Number((0.9 + 0.2 * i / (count - 1)).toFixed(2)) : 1);
+}
 
 // src/project.ts
 var manifest = ".aniwaffle/manifest.json";
@@ -166,10 +172,16 @@ function parseTake(raw, defaultText) {
   const path = audioPath(t.path);
   return {
     path,
+    ...typeof t.speed === "number" && t.speed > 0 ? { speed: t.speed } : {},
     label: str(t.label, "label", 256, true) || basename(path),
     text: t.text === void 0 ? defaultText : str(t.text, "text", 5e3, true),
     voiceId: str(t.voiceId, "voiceId", 256, true) || void 0
   };
+}
+function parseVoice(raw) {
+  const v = record(raw);
+  const id = str(v.id, "voice ID", 256);
+  return { id, label: str(v.label, "voice name", 256, true) || id };
 }
 function parseMember(raw) {
   const m = record(raw);
@@ -181,7 +193,14 @@ function parseMember(raw) {
     parts(portrait);
     check(visualType(portrait)?.startsWith("image/"), "Expected a portrait image.");
   }
-  return { role, voiceId, label, portrait };
+  return {
+    role,
+    voiceId,
+    label,
+    portrait,
+    ...m.favorites ? { favorites: list(m.favorites, "favorite voices").map(parseVoice) } : {},
+    ...m.used ? { used: list(m.used, "previous voices").map(parseVoice) } : {}
+  };
 }
 function parseLine(raw) {
   const r = record(raw);
@@ -386,7 +405,14 @@ var StudioProject = class _StudioProject {
       );
       const members = list(data.cast ?? [], "cast").map(record);
       const index = members.findIndex((m) => parseMember(m).role === role);
+      const prior = current.cast.find((m) => m.role === role);
       const member = { ...members[index], role, voiceId, label };
+      if (prior?.voiceId && prior.voiceId !== voiceId) {
+        member.used = [
+          { id: prior.voiceId, label: prior.label || prior.voiceId },
+          ...(prior.used ?? []).filter((v) => v.id !== prior.voiceId)
+        ];
+      }
       if (index === -1) members.push(member);
       else members[index] = member;
       data.cast = members;
@@ -479,7 +505,26 @@ var StudioProject = class _StudioProject {
         if (take.path !== line.path && !target2.some((t) => t.path === take.path)) target2.push(take);
       }
     }
+    for (const item of list(generated?.rounds ?? [], "rounds")) {
+      const r = record(item);
+      const line = keys.get(str(r.id, "line", 1024));
+      if (!line || r.original !== line.path) continue;
+      check(r.mode === "voices" || r.mode === "takes", "Invalid round type.");
+      const paths = list(r.paths, "round recordings", 5).map(audioPath);
+      check(
+        typeof r.requested === "number" && Number.isInteger(r.requested) && r.requested >= 3 && r.requested <= 5 && paths.length <= r.requested,
+        "Invalid round size."
+      );
+      (line.rounds ??= []).push({ key: str(r.key, "round", 64), mode: r.mode, paths, requested: r.requested });
+    }
     const saved = await this.read(selection);
+    for (const item of list(saved?.marks ?? [], "recording marks")) {
+      const mark = record(item);
+      const l = keys.get(str(mark.id, "line", 1024));
+      if (!l || mark.original !== l.path) continue;
+      l.favorites = list(mark.favorites ?? [], "favorite takes").map(audioPath);
+      l.used = list(mark.used ?? [], "previous takes").map(audioPath);
+    }
     const choices = list(saved?.lines ?? [], "selection").map(parseChoice);
     check(new Set(choices.map((c) => c.id)).size === choices.length, "Duplicate selection.");
     const project = str(data?.project, "project", 256, true) || basename(this.root);
@@ -538,6 +583,52 @@ var StudioProject = class _StudioProject {
       revision: project.revision
     };
   }
+  // Keep review metadata separate from the list of approved replacements.
+  // Assignments and their prior values commit together under the same file lock.
+  async writeReview(state, line, choices, favorites, used) {
+    const old = await this.read(selection);
+    const marks = list(old?.marks ?? [], "recording marks").filter(
+      (m) => record(m).id !== line.id || record(m).original !== line.path
+    );
+    marks.push({ id: line.id, original: line.path, favorites, used });
+    list(marks, "recording marks");
+    await this.write(selection, { ...old, version: 1, project: state.project, mode: state.mode, lines: choices, marks });
+  }
+  async favorite(input) {
+    return this.mutate(async () => {
+      const full = await this.load();
+      assertRevision(full, input.revision);
+      const enabled = input.enabled;
+      check(typeof enabled === "boolean", "Set enabled to true or false.");
+      if (input.role !== void 0) {
+        check(input.id === void 0 && input.take === void 0, "Choose a voice or a take.");
+        const role = str(input.role, "role", 256).trim();
+        check(role && full.lines.some((l) => roleOf(l) === role), "Unknown voice role.");
+        const data = await this.read(manifest);
+        check(data, "Create a manifest with roles first.");
+        const voice = parseVoice(input.voice);
+        const old = full.cast.find((m) => m.role === role);
+        const favorites = (old?.favorites ?? []).filter((v) => v.id !== voice.id);
+        if (enabled) favorites.unshift(voice);
+        const cast = list(data.cast ?? [], "cast").map(record);
+        const member = cast.find((m) => parseMember(m).role === role);
+        if (member) member.favorites = favorites;
+        else cast.push({ role, favorites });
+        data.cast = cast;
+        await this.load(data);
+        await this.write(manifest, data);
+      } else {
+        check(input.voice === void 0, "Provide a role for a favorite voice.");
+        const line = full.lines.find((l) => l.kind === "voice" && l.id === input.id);
+        const take = line?.takes.find((t) => t.path === input.take);
+        check(line && take, "Unknown take.");
+        const favorites = (line.favorites ?? []).filter((path) => path !== take.path);
+        if (enabled) favorites.unshift(take.path);
+        await this.writeReview(full, line, full.choices, favorites, line.used ?? []);
+      }
+      return { revision: (await this.load()).revision };
+    });
+  }
   async select(state, id, path, reviewed) {
     check(
       state.lines.some((l) => l.id === id && l.kind === "voice"),
@@ -571,12 +662,16 @@ var StudioProject = class _StudioProject {
     await this.mutate(async () => {
       const current = await this.load();
       assertRevision(current, state.revision);
-      await this.write(selection, {
-        version: 1,
-        project: state.project,
-        mode: state.mode,
-        lines: [...current.choices.filter((c) => c.id !== id), ...choices]
-      });
+      const line = current.lines.find((l) => l.id === id);
+      const previous = current.choices.find((c) => c.id === id && c.path === line.path);
+      const used = /* @__PURE__ */ new Set([...path ? [path] : [], ...previous ? [previous.take] : [], ...line.used ?? []]);
+      await this.writeReview(
+        current,
+        line,
+        [...current.choices.filter((c) => c.id !== id), ...choices],
+        line.favorites ?? [],
+        [...used]
+      );
     });
   }
   async keepAudition(state, input) {
@@ -589,27 +684,41 @@ var StudioProject = class _StudioProject {
     const revision2 = await this.saveTake(line, take, state.revision);
     return { revision: revision2, take };
   }
-  async nextRecordings(line, take, audition) {
+  async nextRecordings(line, take, audition = false, round) {
     const previous = await this.read(recordings);
-    const takes = list(previous?.takes ?? [], "generated takes", 9999);
-    return {
-      version: 1,
-      takes: [...takes, { id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} }]
-    };
+    const takes = list(previous?.takes ?? [], "generated takes", take ? 9999 : 1e4);
+    if (take) takes.push({ id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} });
+    const next = { ...previous, version: 1, takes };
+    if (round) {
+      const rounds = list(previous?.rounds ?? [], "rounds");
+      const index = rounds.findIndex((row) => record(row).key === round.key);
+      const entry = { id: line.id, original: line.path, ...round };
+      if (index === -1) rounds.push(entry);
+      else rounds[index] = entry;
+      next.rounds = list(rounds, "rounds");
+    }
+    return next;
+  }
+  async saveRound(line, round, expected) {
+    return this.mutate(async () => {
+      assertRevision(await this.load(), expected);
+      await this.write(recordings, await this.nextRecordings(line, void 0, false, round));
+      return (await this.load()).revision;
+    });
   }
   // All cues share a revision and index. Keep edits available while the CLI is
   // waiting for speech. Check index capacity and revision before incurring cost.
-  async withGeneration(line, take, audition, expected, work) {
+  async withGeneration(line, take, audition, expected, work, round) {
     return this.exclusive(".aniwaffle/generation.lock", async () => {
-      encodeProjectFile(await this.nextRecordings(line, take, audition));
+      encodeProjectFile(await this.nextRecordings(line, take, audition, round));
       assertRevision(await this.load(), expected);
       return work();
     });
   }
-  async saveTake(line, take, expected, audition = false) {
+  async saveTake(line, take, expected, audition = false, round) {
     return this.mutate(async () => {
       if (expected !== void 0) assertRevision(await this.load(), expected);
-      await this.write(recordings, await this.nextRecordings(line, take, audition));
+      await this.write(recordings, await this.nextRecordings(line, take, audition, round));
       return (await this.load()).revision;
     });
   }
@@ -831,10 +940,216 @@ var StudioAccount = class {
   }
 };
 
-// src/handoff.ts
+// src/rounds.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+
+// src/speech.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+async function catalog(api) {
+  const result = record(await api.run("voices list", {}));
+  return list(result.voices, "voices").map(record).filter((v) => v.enabled !== false).map((v) => ({ id: str(v.id, "voice id", 256), label: str(v.label, "label", 256) }));
+}
+async function design(api, action2, input) {
+  if (!api.designSupported && action2 === "capabilities") return { available: false, languages: [] };
+  check(api.designSupported, "Voice Design is unavailable with this CLI.");
+  if (action2 === "capabilities") return api.run("voices design-capabilities", {});
+  if (action2 === "design") return api.run("voices design", { language: input.language, description: input.description });
+  const draftId = str(input.draftId, "draftId", 40);
+  if (action2 === "save") return api.run("voices save-design", { draftId, name: input.name });
+  if (action2 === "status") return api.run("voices design-status", { draftId });
+  throw new Error("Unknown design action.");
+}
+async function generate(api, store, project, input, step) {
+  const line = project.lines.find((l) => l.id === input.id);
+  check(line, "Unknown line.");
+  check(input.audition === void 0 || typeof input.audition === "boolean", "Expected a boolean for audition.");
+  check(input.confirm === true, "Generation can use credits. Confirm this request first.");
+  const draftId = input.draftId === void 0 ? void 0 : str(input.draftId, "draftId", 40);
+  check(!draftId || api.designSupported, "Voice Design is unavailable with this CLI.");
+  if (input.batchRole !== void 0) {
+    const role = str(input.batchRole, "batchRole", 256);
+    check(
+      !draftId && !input.audition && batchLines(project, role).includes(line) && input.voiceId === voiceFor(project, line) && input.text === line.text,
+      "Batch changed. Review the remaining lines."
+    );
+  }
+  const text = str(input.text ?? line.text, "text", draftId ? 80 : 5e3);
+  const voiceId = draftId ? void 0 : str(input.voiceId ?? voiceFor(project, line), "voiceId", 256);
+  check(!voiceId?.startsWith("local:"), "Local sample only. Choose an Aniwaffle voice for synthesis.");
+  const label = str(input.label, "label", 256, true);
+  const path = ".aniwaffle/takes/" + randomUUID2() + ".wav";
+  const output = await store.file(path, true);
+  const round = step ? { ...step.round, paths: [...step.round.paths] } : void 0;
+  if (step && round) round.paths.splice(step.position, 0, path);
+  const speed = step?.speed;
+  const take = {
+    path,
+    text,
+    voiceId,
+    ...speed ? { speed } : {},
+    label: label || voiceId || "Voice Design · " + draftId.slice(-6)
+  };
+  return store.withGeneration(
+    line,
+    take,
+    input.audition === true,
+    project.revision,
+    async () => {
+      check(!step?.shouldStop(), "Round interrupted. Check the completed recordings.");
+      let info;
+      try {
+        info = record(
+          draftId ? await api.run("voices preview-design", { draftId, text }, output) : await api.run(
+            "tts generate",
+            { voiceId, text, outputFormat: "pcm_48000", ...speed ? { speed } : {} },
+            output
+          )
+        );
+      } catch (failure) {
+        if (!await store.bytes(path).catch(() => null)) throw failure;
+        throw new StudioError({
+          code: "studio_output_unconfirmed",
+          status: 409,
+          retryable: false,
+          message: "The CLI left a recording at " + path + ". Inspect the WAV and usage before retrying."
+        });
+      }
+      const bytes = await store.bytes(path).catch(() => null);
+      if (!bytes || bytes.length <= 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" || bytes.readUInt32LE(4) !== bytes.length - 8) {
+        throw new StudioError({
+          code: "studio_output_invalid",
+          status: 502,
+          retryable: false,
+          message: "No complete WAV at " + path + ". Check usage before retrying."
+        });
+      }
+      for (const wait of [0, 60, 180, 450]) {
+        if (wait) await delay(wait);
+        try {
+          const revision2 = await store.saveTake(line, take, project.revision, input.audition === true, round);
+          return {
+            id: line.id,
+            take,
+            durationMs: info.durationMs,
+            requestId: info.requestId,
+            revision: revision2
+          };
+        } catch (error) {
+          if (error instanceof StudioError && error.code === "studio_busy") continue;
+          break;
+        }
+      }
+      throw new StudioError({
+        code: "studio_take_saved",
+        status: 409,
+        retryable: false,
+        message: "Speech already generated at " + path + ". Do not regenerate. Run list and use edit to attach the file if missing.",
+        requestId: typeof info.requestId === "string" ? info.requestId : void 0
+      });
+    },
+    round
+  );
+}
+
+// src/rounds.ts
+function planRound(state, input) {
+  const line = state.lines.find((l) => l.id === input.id && l.kind === "voice");
+  check(line && line.text.trim(), "Save a line of dialogue first.");
+  const mode = input.mode;
+  check(mode === "voices" || mode === "takes", "Use voices or takes.");
+  const text = line.text;
+  let steps;
+  if (mode === "voices") {
+    check(
+      roleOf(line) && input.count === void 0 && input.vary === void 0,
+      "Choose a named role and distinct voices."
+    );
+    const voices = list(input.voices, "voices", 5).map(parseVoice);
+    check(
+      voices.length >= 3 && new Set(voices.map((v) => v.id)).size === voices.length,
+      "Choose 3 to 5 different voices."
+    );
+    steps = voices.map((v) => {
+      const reuse = auditionFor(line, v.id)?.path;
+      check(reuse || !v.id.startsWith("local:"), "No matching local audition.");
+      return { ...v, reuse };
+    });
+  } else {
+    const id = voiceFor(state, line);
+    check(id && !id.startsWith("local:"), "Choose a workspace voice first.");
+    const count = input.count ?? 3;
+    check(typeof count === "number" && Number.isInteger(count) && count >= 3 && count <= 5, "Choose 3 to 5 takes.");
+    check(
+      input.voices === void 0 && (input.vary === void 0 || typeof input.vary === "boolean"),
+      "Expected a pace option and the assigned voice."
+    );
+    const label = state.cast.find((m) => m.voiceId === id)?.label || line.takes.find((t) => t.voiceId === id)?.label || id;
+    steps = speeds(count, input.vary !== false).map((speed) => ({ id, label, speed }));
+  }
+  const calls = steps.filter((s) => !s.reuse).length;
+  return {
+    id: line.id,
+    role: line.role,
+    text,
+    mode,
+    steps,
+    calls,
+    characters: calls * Array.from(text).length,
+    revision: state.revision
+  };
+}
+async function runRound(api, store, state, input, shouldStop = () => false) {
+  const plan2 = planRound(state, input);
+  if (input.confirm === void 0 || input.confirm === false) return { ...plan2, preview: true };
+  check(input.confirm === true, "Confirm the round first.");
+  assertRevision(state, input.revision);
+  check(!plan2.calls || api, "Connect to a workspace before generating.");
+  const line = state.lines.find((l) => l.id === plan2.id);
+  const round = { key: randomUUID3(), mode: plan2.mode, paths: [], requested: plan2.steps.length };
+  const paths = /* @__PURE__ */ new Map();
+  let revision2 = state.revision;
+  for (const [index, step] of plan2.steps.entries()) {
+    if (step.reuse) {
+      await store.bytes(step.reuse);
+      paths.set(index, step.reuse);
+    }
+  }
+  const ordered = () => Array.from(paths.keys()).sort((a, b) => a - b).map((n) => paths.get(n));
+  if (paths.size) {
+    round.paths = ordered();
+    revision2 = await store.saveRound(line, round, revision2);
+  }
+  for (const [index, step] of plan2.steps.entries()) {
+    if (step.reuse) continue;
+    const current = await store.load();
+    assertRevision(current, revision2);
+    if (shouldStop()) break;
+    const result = await generate(
+      api,
+      store,
+      current,
+      {
+        id: line.id,
+        text: plan2.text,
+        label: step.label,
+        voiceId: step.id,
+        audition: plan2.mode === "voices",
+        confirm: true
+      },
+      { round, position: [...paths.keys()].filter((i) => i < index).length, speed: step.speed, shouldStop }
+    );
+    paths.set(index, result.take.path);
+    round.paths = ordered();
+    revision2 = result.revision;
+  }
+  return { ...plan2, revision: revision2, round, stopped: paths.size < plan2.steps.length, completed: paths.size };
+}
+
+// src/handoff.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { readFile as readFile2, stat as stat2 } from "node:fs/promises";
+import { setTimeout as delay2 } from "node:timers/promises";
 var ticket = ".aniwaffle/agent-request.json";
 var marker = "__ANIWAFFLE_TAKES_V1__";
 async function loadGame(store) {
@@ -898,7 +1213,7 @@ async function requestAgent(store, revision2, kind) {
   await verified(store, revision2);
   return store.mutate(async () => {
     assertRevision(await store.load(), revision2);
-    const request = { id: randomUUID2(), action: task, revision: revision2, message: "" };
+    const request = { id: randomUUID4(), action: task, revision: revision2, message: "" };
     await store.write(ticket, request);
     return request;
   });
@@ -920,7 +1235,7 @@ async function waitForAgent(store, timeout = 0) {
       }
     }
     if (Date.now() >= end) return { request: null };
-    await delay(Math.min(900, end - Date.now()));
+    await delay2(Math.min(900, end - Date.now()));
   } while (true);
 }
 async function reply(store, body2) {
@@ -1269,7 +1584,7 @@ async function renpy(store) {
 }
 
 // src/import.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { lstat as lstat2, readFile as readFile5, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import { basename as basename4, extname as extname4 } from "node:path";
 var maxImportBytes = 100 * 1024 * 1024;
@@ -1305,7 +1620,7 @@ async function importTake(store, state, fields2, name, bytes) {
     "Expected a WAV, MP3, FLAC, M4A, AAC, Ogg, Opus or WebM recording up to 100 MB."
   );
   const take = {
-    path: ".aniwaffle/takes/" + randomUUID3() + extension,
+    path: ".aniwaffle/takes/" + randomUUID5() + extension,
     label: str(fields2.label ?? basename4(name), "label", 256),
     text: str(fields2.text ?? line.text, "text", 5e3, true)
   };
@@ -1328,7 +1643,7 @@ async function importFile(store, state, fields2) {
 }
 
 // src/changes.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { extname as extname5 } from "node:path";
 import { stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
 function target(path) {
@@ -1423,6 +1738,27 @@ async function verify(store, change) {
   check(sha(before) === change.before && sha(after) === change.after, "Audio changed since review: " + change.path);
   return { before, after };
 }
+async function afterApply(store, files) {
+  const saved = await store.read(selection);
+  if (!saved) return;
+  const marks = list(saved.marks ?? [], "recording marks").map(record);
+  const lines = list(saved.lines, "selection").filter((raw) => {
+    const item = record(raw);
+    if (!files.some(
+      (file) => file.path === item.path && file.take === item.take && file.before === item.originalSha256 && file.after === item.takeSha256
+    ))
+      return true;
+    let entry = marks.find((m) => m.id === item.id && m.original === item.path);
+    if (!entry) {
+      entry = { id: item.id, original: item.path };
+      marks.push(entry);
+    }
+    const used = list(entry.used ?? [], "previous takes");
+    if (!used.includes(item.take)) entry.used = list([item.take, ...used], "previous takes");
+    return false;
+  });
+  return { ...saved, lines, marks: list(marks, "recording marks") };
+}
 async function changeFiles(store, undo, confirm) {
   const project = await store.load();
   const files = undo ? await restorePlan(store, project) : plan(project);
@@ -1431,7 +1767,8 @@ async function changeFiles(store, undo, confirm) {
   for (const file of files) await verify(store, file);
   if (confirm === void 0) return { action: action2, files, confirm: fingerprint, preview: true };
   check(confirm === fingerprint, "Plan changed. Preview it again.");
-  const run2 = randomUUID4();
+  const remaining = undo ? void 0 : await afterApply(store, files);
+  const run2 = randomUUID6();
   const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }));
   if (!undo) {
     for (const [i, file] of files.entries()) {
@@ -1446,19 +1783,7 @@ async function changeFiles(store, undo, confirm) {
     await store.replace(file.path, after, mode);
   }
   await store.write(history, { run: run2, files: journal, state: undo ? "undone" : "applied" });
-  if (!undo) {
-    const saved = await store.read(selection);
-    if (saved)
-      await store.write(selection, {
-        ...saved,
-        lines: list(saved.lines, "selection").filter((raw) => {
-          const item = record(raw);
-          return !files.some(
-            (file) => file.path === item.path && file.take === item.take && file.before === item.originalSha256 && file.after === item.takeSha256
-          );
-        })
-      });
-  }
+  if (remaining) await store.write(selection, remaining);
   return { action: action2, files, preview: false };
 }
 
@@ -1472,94 +1797,6 @@ import { createServer } from "node:http";
 var themes = ["light", "dark", "system"];
 function isTheme(value) {
   return themes.some((theme) => theme === value);
-}
-
-// src/speech.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
-import { setTimeout as delay2 } from "node:timers/promises";
-async function catalog(api) {
-  const result = record(await api.run("voices list", {}));
-  return list(result.voices, "voices").map(record).filter((v) => v.enabled !== false).map((v) => ({ id: str(v.id, "voice id", 256), label: str(v.label, "label", 256) }));
-}
-async function design(api, action2, input) {
-  if (!api.designSupported && action2 === "capabilities") return { available: false, languages: [] };
-  check(api.designSupported, "Voice Design is unavailable with this CLI.");
-  if (action2 === "capabilities") return api.run("voices design-capabilities", {});
-  if (action2 === "design") return api.run("voices design", { language: input.language, description: input.description });
-  const draftId = str(input.draftId, "draftId", 40);
-  if (action2 === "save") return api.run("voices save-design", { draftId, name: input.name });
-  if (action2 === "status") return api.run("voices design-status", { draftId });
-  throw new Error("Unknown design action.");
-}
-async function generate(api, store, project, input) {
-  const line = project.lines.find((l) => l.id === input.id);
-  check(line, "Unknown line.");
-  check(input.audition === void 0 || typeof input.audition === "boolean", "Expected a boolean for audition.");
-  check(input.confirm === true, "Generation can use credits. Confirm this request first.");
-  const draftId = input.draftId === void 0 ? void 0 : str(input.draftId, "draftId", 40);
-  check(!draftId || api.designSupported, "Voice Design is unavailable with this CLI.");
-  if (input.batchRole !== void 0) {
-    const role = str(input.batchRole, "batchRole", 256);
-    check(
-      !draftId && !input.audition && batchLines(project, role).includes(line) && input.voiceId === voiceFor(project, line) && input.text === line.text,
-      "Batch changed. Review the remaining lines."
-    );
-  }
-  const text = str(input.text ?? line.text, "text", draftId ? 80 : 5e3);
-  const voiceId = draftId ? void 0 : str(input.voiceId ?? voiceFor(project, line), "voiceId", 256);
-  check(!voiceId?.startsWith("local:"), "Local sample only. Choose an Aniwaffle voice for synthesis.");
-  const label = str(input.label, "label", 256, true);
-  const path = ".aniwaffle/takes/" + randomUUID5() + ".wav";
-  const output = await store.file(path, true);
-  const take = { path, text, voiceId, label: label || voiceId || "Voice Design · " + draftId.slice(-6) };
-  return store.withGeneration(line, take, input.audition === true, project.revision, async () => {
-    let info;
-    try {
-      info = record(
-        draftId ? await api.run("voices preview-design", { draftId, text }, output) : await api.run("tts generate", { voiceId, text, outputFormat: "pcm_48000" }, output)
-      );
-    } catch (failure) {
-      if (!await store.bytes(path).catch(() => null)) throw failure;
-      throw new StudioError({
-        code: "studio_output_unconfirmed",
-        status: 409,
-        retryable: false,
-        message: "The CLI left a recording at " + path + ". Inspect the WAV and usage before retrying."
-      });
-    }
-    const bytes = await store.bytes(path).catch(() => null);
-    if (!bytes || bytes.length <= 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" || bytes.readUInt32LE(4) !== bytes.length - 8) {
-      throw new StudioError({
-        code: "studio_output_invalid",
-        status: 502,
-        retryable: false,
-        message: "No complete WAV at " + path + ". Check usage before retrying."
-      });
-    }
-    for (const wait of [0, 60, 180, 450]) {
-      if (wait) await delay2(wait);
-      try {
-        const revision2 = await store.saveTake(line, take, project.revision, input.audition === true);
-        return {
-          id: line.id,
-          take,
-          durationMs: info.durationMs,
-          requestId: info.requestId,
-          revision: revision2
-        };
-      } catch (error) {
-        if (error instanceof StudioError && error.code === "studio_busy") continue;
-        break;
-      }
-    }
-    throw new StudioError({
-      code: "studio_take_saved",
-      status: 409,
-      retryable: false,
-      message: "Speech already generated at " + path + ". Do not regenerate. Run list and use edit to attach the file if missing.",
-      requestId: typeof info.requestId === "string" ? info.requestId : void 0
-    });
-  });
 }
 
 // src/server.ts
@@ -1621,6 +1858,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     pending = void 0;
   };
   const token = randomBytes(32).toString("hex");
+  let activeRound;
   let busy = false;
   let origin = "";
   let project = dialogueOnly(await store.load());
@@ -1673,6 +1911,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       return send(res, 200, {
         pid: process.pid,
         accountSetup: true,
+        rounds: true,
         promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,
@@ -1743,6 +1982,10 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         res.off("close", cancel);
       }
     }
+    if (path === "/api/stop-round") {
+      if (activeRound && activeRound.id === data.requestId) activeRound.stop = true;
+      return send(res, 200, { ok: true });
+    }
     if (path === "/api/voices") {
       const api = currentApi();
       if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to load voices." });
@@ -1772,6 +2015,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       }
       if (upload && Buffer.isBuffer(data.bytes))
         return send(res, 200, await importTake(store, state, data, str(data.name, "name", 256), data.bytes));
+      if (path === "/api/favorite") return send(res, 200, await store.favorite(data));
       if (path === "/api/cast") return send(res, 200, await store.castVoice(data));
       if (path === "/api/keep") return send(res, 200, await store.keepAudition(state, data));
       if (path === "/api/override") {
@@ -1800,6 +2044,22 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       const api = currentApi();
       if (account && data.connection !== account.version)
         return send(res, 409, { error: "Workspace changed. Review the workspace before continuing." });
+      if (path === "/api/round") {
+        const operation = { id: str(data.requestId, "request id", 64), stop: false };
+        activeRound = operation;
+        try {
+          const result = await runRound(
+            api,
+            store,
+            state,
+            data,
+            () => operation.stop || res.destroyed || api !== currentApi()
+          );
+          return send(res, 200, result);
+        } finally {
+          activeRound = void 0;
+        }
+      }
       if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to connect this project." });
       if (path === "/api/generate") return send(res, 200, await generate(api, store, state, data));
       if (path === "/api/design") return send(res, 200, await design(api, str(data.action, "action", 40), data));
@@ -1857,6 +2117,8 @@ var inputs = {
   init: ["version", "mode", "project", "cast", "lines"],
   cast: ["revision", "role", "voiceId", "label", "preview"],
   keep: ["revision", "id", "path"],
+  favorite: ["id", "take", "role", "voice", "enabled", "revision"],
+  round: ["id", "voices", "mode", "count", "vary", "confirm", "revision"],
   batch: ["role"],
   edit: ["revision", "changes"],
   list: ["id", "query", "offset", "limit"],
@@ -1944,7 +2206,7 @@ async function run(command, body2, opts) {
     const existing = await session(file);
     if (existing) {
       check(
-        existing.accountSetup,
+        existing.rounds,
         "A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again."
       );
       check(
@@ -2007,6 +2269,8 @@ async function run(command, body2, opts) {
   if (command === "renpy") return renpy(store);
   if (command === "scan") return store.inventory();
   const state = dialogueOnly(await store.load());
+  if (command === "favorite") return store.favorite(body2);
+  if (command === "round") return runRound(opts.api, store, state, body2);
   if (command === "keep") return store.keepAudition(state, body2);
   if (command === "batch") {
     const role = str(body2.role, "role", 256).trim();
@@ -2080,6 +2344,8 @@ init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate the project, recordings and scene files
 list        Read lines and revision. Filter with id, query, offset, limit
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
+round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md
+favorite    Star a role voice or a line recording with revision and enabled
 batch       Preview eligible lines for one role without generating or spending
 keep        Reuse a matching audition as a take with revision, id and path
 edit        Apply revision + changes[] to mapped script lines
@@ -2162,7 +2428,9 @@ async function runCli({
       return 0;
     }
     if (cmd === "generate") check(body2.confirm === true, "Generation can use credits. Confirm first.");
-    const api = v.online || cmd === "generate" ? await connect(options.env, v.org, v.origin) : void 0;
+    const paidRound = cmd === "round" && body2.confirm === true && !!v.org;
+    check(!v.offline || !paidRound, "Offline rounds can only reuse local audio. Omit --org.");
+    const api = v.online || cmd === "generate" || paidRound ? await connect(options.env, v.org, v.origin) : void 0;
     result(
       await runStudio(cmd, body2, {
         dir: v.dir,

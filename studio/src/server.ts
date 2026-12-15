@@ -1,3 +1,4 @@
+import { runRound } from './rounds'
 import { dialogueOnly } from './dialogue'
 import type { StudioAccount } from './bridge'
 import { loadGame, playtest, currentRequest, requestAgent } from './handoff'
@@ -83,6 +84,7 @@ export async function serveStudio(
     pending = undefined
   }
   const token = randomBytes(32).toString('hex')
+  let activeRound: { id: string; stop: boolean } | undefined
   let busy = false
   let origin = ''
   // Only poll small control files. Rescanning a large asset tree requires an explicit refresh.
@@ -144,6 +146,7 @@ export async function serveStudio(
       return send(res, 200, {
         pid: process.pid,
         accountSetup: true,
+        rounds: true,
         promptLogin: account?.prompt ?? false,
         playtest: !!game,
         origin: api?.apiOrigin ?? null,
@@ -217,6 +220,10 @@ export async function serveStudio(
         res.off('close', cancel)
       }
     }
+    if (path === '/api/stop-round') {
+      if (activeRound && activeRound.id === data.requestId) activeRound.stop = true
+      return send(res, 200, { ok: true })
+    }
     // Reading the catalog on first connection must not block script or take edits.
     if (path === '/api/voices') {
       const api = currentApi()
@@ -248,6 +255,7 @@ export async function serveStudio(
       }
       if (upload && Buffer.isBuffer(data.bytes))
         return send(res, 200, await importTake(store, state, data, str(data.name, 'name', 256), data.bytes))
+      if (path === '/api/favorite') return send(res, 200, await store.favorite(data))
       if (path === '/api/cast') return send(res, 200, await store.castVoice(data))
       if (path === '/api/keep') return send(res, 200, await store.keepAudition(state, data))
       if (path === '/api/override') {
@@ -281,6 +289,22 @@ export async function serveStudio(
       const api = currentApi()
       if (account && data.connection !== account.version)
         return send(res, 409, { error: 'Workspace changed. Review the workspace before continuing.' })
+      if (path === '/api/round') {
+        const operation = { id: str(data.requestId, 'request id', 64), stop: false }
+        activeRound = operation
+        try {
+          const result = await runRound(
+            api,
+            store,
+            state,
+            data,
+            () => operation.stop || res.destroyed || api !== currentApi(),
+          )
+          return send(res, 200, result)
+        } finally {
+          activeRound = undefined
+        }
+      }
       if (!api) return send(res, 403, { error: 'Sign in to Aniwaffle to connect this project.' })
       if (path === '/api/generate') return send(res, 200, await generate(api, store, state, data))
       if (path === '/api/design') return send(res, 200, await design(api, str(data.action, 'action', 40), data))

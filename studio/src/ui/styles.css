@@ -2481,3 +2481,231 @@ dialog .clip {
     font-size: 11px;
   }
 }
+/* Compare casting auditions and recordings without mixing up their selections. */
+.compareBar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid var(--stroke);
+  margin: 4px 0 12px;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.compareBar button,
+.oldRounds {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--dim);
+  gap: 5px;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  position: relative;
+  min-height: 38px;
+}
+.compareBar button[aria-pressed='true'],
+.compareBar button:hover,
+.oldRounds:hover {
+  color: var(--blue);
+}
+.compareBar button[aria-pressed='true']:not(.onlyStars) {
+  box-shadow: inset 0 -2px var(--blue);
+}
+.compareBar small {
+  font: 11px var(--numbers);
+  color: var(--dim);
+}
+.compareBar .against {
+  margin-left: auto;
+  color: var(--blue);
+}
+.compareBar .against + .onlyStars {
+  margin-left: 0;
+}
+.compareBar .onlyStars {
+  margin-left: auto;
+}
+.star {
+  color: var(--dim);
+  background: transparent;
+  min-width: 28px;
+  min-height: 32px;
+  padding: 0;
+  flex: none;
+}
+.star:hover,
+.star[aria-pressed='true'],
+.compareBar .onlyStars[aria-pressed='true'] {
+  color: #b46a02;
+}
+[data-theme='dark'] :is(.star:hover, .star[aria-pressed='true'], .compareBar .onlyStars[aria-pressed='true']) {
+  color: #ffc35d;
+}
+.star[aria-pressed='true'] svg,
+.onlyStars[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.oldRounds {
+  display: flex;
+  align-items: center;
+}
+.oldRounds select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.oldRounds:focus-within {
+  outline: 2px solid var(--edge);
+}
+.audition .tools,
+.actions {
+  flex-wrap: wrap;
+}
+.audition .tools {
+  gap: 12px;
+}
+.voiceRound {
+  height: 35px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+.takeGroup[hidden] {
+  display: none;
+}
+.roundDialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.roundDialog h2 {
+  font-size: 19px;
+  margin: 0 0 4px;
+}
+.roundDialog :is(.roundScript, .roundCost) {
+  display: grid;
+  gap: 4px;
+  background: var(--sidebar);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.roundScript {
+  white-space: pre-wrap;
+  max-height: 156px;
+  overflow: auto;
+}
+.roundScript b,
+.roundCost b {
+  font-size: 13px;
+  color: var(--blue);
+}
+.roundDialog small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.roundOption {
+  display: flex;
+  align-items: center;
+  padding: 9px 4px;
+  gap: 12px;
+  border-bottom: 1px solid var(--stroke);
+  cursor: pointer;
+}
+.roundOption > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roundOption b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.roundDialog .roundOption input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  accent-color: var(--blue);
+  padding: 0;
+  margin: 0;
+}
+.roundDialog .takeCount {
+  min-width: 35px;
+}
+dialog .roundDialog .takeCount[aria-pressed='true'] {
+  background: var(--soft);
+  border-color: var(--edge);
+  color: var(--blue);
+}
+.roundDialog progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--blue);
+}
+.roundDialog .queue {
+  max-height: 215px;
+}
+.roundDialog [role='alert'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.record .star {
+  margin: 0 -5px;
+}
+@media (max-width: 940px) {
+  .compareBar {
+    gap: 12px;
+  }
+  .compareBar .onlyStars span {
+    display: none;
+  }
+  .audition .sectionHead {
+    flex-wrap: wrap;
+  }
+  .audition .tools {
+    gap: 8px;
+  }
+  .record .star {
+    margin: 0 -2px;
+  }
+}
+@media (max-width: 680px) {
+  .compareBar {
+    column-gap: 10px;
+  }
+  .compareBar button {
+    font-size: 11px;
+  }
+  .compareBar small {
+    display: none;
+  }
+  .record .star {
+    min-width: 24px;
+    margin: 0 -4px;
+  }
+  .record .star svg {
+    width: 16px;
+  }
+  .voiceRound {
+    font-size: 12px;
+    padding: 0 10px;
+  }
+
+  .audition .tools {
+    justify-content: flex-start;
+    margin: 0;
+  }
+  .audition .sectionHead h2 {
+    width: 100%;
+  }
+  .oldRounds {
+    padding: 0;
+  }
+  .record .trackName {
+    flex-shrink: 1;
+  }
+}
