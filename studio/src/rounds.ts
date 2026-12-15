@@ -68,6 +68,7 @@ export async function runRound(
   check(!plan.calls || api, 'Connect to a workspace before generating.')
   const line = state.lines.find((l) => l.id === plan.id)!
   const round: Round = { key: randomUUID(), mode: plan.mode, paths: [], requested: plan.steps.length }
+  if (shouldStop()) return { ...plan, round, stopped: true, completed: 0 }
   const paths = new Map<number, string>()
   let revision = state.revision
   for (const [index, step] of plan.steps.entries()) {

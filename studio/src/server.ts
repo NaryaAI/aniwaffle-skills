@@ -84,7 +84,9 @@ export async function serveStudio(
     pending = undefined
   }
   const token = randomBytes(32).toString('hex')
-  let activeRound: { id: string; stop: boolean } | undefined
+  // A stop request can overtake the submission, including during the initial
+  // disk refresh. Remember the ID even when the paid loop hasn't started yet.
+  const cancelledRounds = new Set<string>()
   let busy = false
   let origin = ''
   // Only poll small control files. Rescanning a large asset tree requires an explicit refresh.
@@ -221,7 +223,12 @@ export async function serveStudio(
       }
     }
     if (path === '/api/stop-round') {
-      if (activeRound && activeRound.id === data.requestId) activeRound.stop = true
+      const id = str(data.requestId, 'request id', 64)
+      if (!cancelledRounds.has(id)) {
+        if (cancelledRounds.size >= 64) return send(res, 409, { error: 'Too many pending cancellations.' })
+        cancelledRounds.add(id)
+        setTimeout(() => cancelledRounds.delete(id), 5 * 60 * 1000).unref()
+      }
       return send(res, 200, { ok: true })
     }
     // Reading the catalog on first connection must not block script or take edits.
@@ -290,19 +297,18 @@ export async function serveStudio(
       if (account && data.connection !== account.version)
         return send(res, 409, { error: 'Workspace changed. Review the workspace before continuing.' })
       if (path === '/api/round') {
-        const operation = { id: str(data.requestId, 'request id', 64), stop: false }
-        activeRound = operation
+        const id = str(data.requestId, 'request id', 64)
         try {
           const result = await runRound(
             api,
             store,
             state,
             data,
-            () => operation.stop || res.destroyed || api !== currentApi(),
+            () => cancelledRounds.has(id) || res.destroyed || api !== currentApi(),
           )
           return send(res, 200, result)
         } finally {
-          activeRound = undefined
+          cancelledRounds.delete(id)
         }
       }
       if (!api) return send(res, 403, { error: 'Sign in to Aniwaffle to connect this project.' })

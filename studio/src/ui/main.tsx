@@ -138,7 +138,7 @@ function App() {
   }, [edits])
   const [view, setView] = useState<'cast' | 'desk'>()
   const [plan, setPlan] = useState<RoundSetup>()
-  const [roundKey, setRoundKey] = useState<string>()
+  const [roundView, setRoundView] = useState<{ key: string; open: number }>()
   const [batch, setBatch] = useState<Plan>()
   const [replay, setReplay] = useState<{ id: string; path: string }>()
   const [auto, setAuto] = useState<string>()
@@ -162,7 +162,7 @@ function App() {
   const series = casting ? matches.filter((l) => roleOf(l) === role) : matches
   const index = line ? series.indexOf(line) : -1
   function go(l: Line) {
-    setRoundKey(undefined)
+    setRoundView(undefined)
     setReplay(undefined)
     setId(l.id)
     setError('')
@@ -285,10 +285,6 @@ function App() {
   const design = () => setModal(origin && state.designSupported ? 'design' : 'setup')
   const openRound = () => {
     if (!line || dirty || !line.text.trim()) return
-    if (!origin && !casting) {
-      setup()
-      return
-    }
     setAuto(undefined)
     setPlan({
       mode: casting ? 'voices' : 'takes',
@@ -304,7 +300,7 @@ function App() {
   }
   const persistVoice = async (v: Voice | null, preview?: Take, expected = revision) => {
     setAuto(undefined)
-    setRoundKey(undefined)
+    setRoundView(undefined)
     await post('cast', {
       role,
       revision: expected,
@@ -611,9 +607,9 @@ function App() {
             </section>
           ) : casting ? (
             <Casting
-              key={JSON.stringify([identity, role, home?.voiceId, mediaVersion, state.audioRevision, roundKey])}
+              key={JSON.stringify([identity, role, home?.voiceId, mediaVersion, state.audioRevision, roundView])}
               compare={openRound}
-              roundKey={roundKey}
+              roundKey={roundView?.key}
               favorite={(v, enabled) => favorite({ role, voice: v, enabled })}
               {...{ state, line, step, t, load, setup, design, auto, keep, dirty }}
               busy={blocked}
@@ -773,7 +769,7 @@ function App() {
                     {t(!voice ? (role ? 'castPrompt' : 'actor') : line.takes.length ? 'regenerate' : 'generate')}
                   </button>
                 )}
-                {voice && !local && (
+                {voice && (
                   <button
                     className="outline takeRound"
                     title={t(dirty ? 'saveRound' : 'moreTakes')}
@@ -822,8 +818,8 @@ function App() {
               {local && !sample && <p className="minor">{t('localHint')}</p>}
               {line.takes.length || line.path ? (
                 <Recordings
-                  key={JSON.stringify([identity, mediaVersion, state.audioRevision, roundKey])}
-                  roundKey={roundKey}
+                  key={JSON.stringify([identity, mediaVersion, state.audioRevision, roundView])}
+                  roundKey={roundView?.key}
                   favorite={(take, enabled) => favorite({ id: line.id, take: take.path, enabled })}
                   {...{ line, text, choice, t, auto }}
                   busy={blocked}
@@ -927,9 +923,10 @@ function App() {
             {...{ state, t, plan, close }}
             lock={setBusy}
             connect={setup}
+            changeVoice={() => setModal('override')}
             finish={async (key) => {
               await sync(true)
-              setRoundKey(key)
+              setRoundView((old) => (key ? { key, open: (old?.open ?? 0) + 1 } : undefined))
               close()
             }}
           />

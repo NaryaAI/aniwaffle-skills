@@ -125,6 +125,11 @@ const words = {
   tryVoices: ['Compare voices', '声を聴き比べる', '多声线试音'],
   moreTakes: ['Record variations', '複数テイクを収録', '同句多版'],
   pickVoices: ['Pick 3–5 voices', '声を3〜5件選択', '挑选 3–5 个声线'],
+  needWorkspaceVoice: [
+    'Listen to the local takes below. To generate 3–5 new readings of this line, sign in and choose a workspace voice.',
+    '録音済みのテイクはオフラインでも聴けます。新たに3〜5テイク生成するにはログインし、ワークスペースの声を選んでください。',
+    '本地录音可以直接试听。要让同一声线再读 3–5 版，请登录并选择一条工作区声线。',
+  ],
   needVoices: [
     'Load more voices or add voices to the workspace.',
     'ワークスペースに声を追加して再読み込みしてください。',

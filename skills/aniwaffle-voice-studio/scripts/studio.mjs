@@ -1107,6 +1107,7 @@ async function runRound(api, store, state, input, shouldStop = () => false) {
   check(!plan2.calls || api, "Connect to a workspace before generating.");
   const line = state.lines.find((l) => l.id === plan2.id);
   const round = { key: randomUUID3(), mode: plan2.mode, paths: [], requested: plan2.steps.length };
+  if (shouldStop()) return { ...plan2, round, stopped: true, completed: 0 };
   const paths = /* @__PURE__ */ new Map();
   let revision2 = state.revision;
   for (const [index, step] of plan2.steps.entries()) {
@@ -1858,7 +1859,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     pending = void 0;
   };
   const token = randomBytes(32).toString("hex");
-  let activeRound;
+  const cancelledRounds = /* @__PURE__ */ new Set();
   let busy = false;
   let origin = "";
   let project = dialogueOnly(await store.load());
@@ -1983,7 +1984,12 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       }
     }
     if (path === "/api/stop-round") {
-      if (activeRound && activeRound.id === data.requestId) activeRound.stop = true;
+      const id = str(data.requestId, "request id", 64);
+      if (!cancelledRounds.has(id)) {
+        if (cancelledRounds.size >= 64) return send(res, 409, { error: "Too many pending cancellations." });
+        cancelledRounds.add(id);
+        setTimeout(() => cancelledRounds.delete(id), 5 * 60 * 1e3).unref();
+      }
       return send(res, 200, { ok: true });
     }
     if (path === "/api/voices") {
@@ -2045,19 +2051,18 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       if (account && data.connection !== account.version)
         return send(res, 409, { error: "Workspace changed. Review the workspace before continuing." });
       if (path === "/api/round") {
-        const operation = { id: str(data.requestId, "request id", 64), stop: false };
-        activeRound = operation;
+        const id = str(data.requestId, "request id", 64);
         try {
           const result = await runRound(
             api,
             store,
             state,
             data,
-            () => operation.stop || res.destroyed || api !== currentApi()
+            () => cancelledRounds.has(id) || res.destroyed || api !== currentApi()
           );
           return send(res, 200, result);
         } finally {
-          activeRound = void 0;
+          cancelledRounds.delete(id);
         }
       }
       if (!api) return send(res, 403, { error: "Sign in to Aniwaffle to connect this project." });

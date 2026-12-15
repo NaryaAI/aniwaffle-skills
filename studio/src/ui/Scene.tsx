@@ -79,6 +79,13 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
     Array.from(ref.current?.closest('article')?.querySelectorAll('audio[data-clip]') ?? []).find(
       (a): a is HTMLAudioElement => a instanceof HTMLAudioElement && a.dataset.clip === path,
     )
+  function resetPlayback() {
+    playingTrack.current?.pause()
+    playingTrack.current = null
+    setPaused(true)
+    setPlaying('')
+    video.current?.pause()
+  }
   useEffect(() => {
     const desk = ref.current!.closest('article')!
     function follow(event: Event) {
@@ -108,9 +115,16 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
         }
       } else align(audio, event.type === 'seeking' || event.type === 'play')
     }
+    // Filtering or unstarring can unmount the audition without changing the
+    // selected take. The desk cannot observe a detached element's pause event.
+    const removed = new MutationObserver(() => {
+      if (playingTrack.current && !playingTrack.current.isConnected) resetPlayback()
+    })
+    removed.observe(desk, { childList: true, subtree: true })
     const events = ['play', 'pause', 'ended', 'seeking', 'timeupdate', 'error']
     for (const name of events) desk.addEventListener(name, follow, true)
     return () => {
+      removed.disconnect()
       for (const name of events) desk.removeEventListener(name, follow, true)
       playingTrack.current?.pause()
     }
@@ -118,11 +132,7 @@ export function Scene({ lines, line, choice, sample, replay, t }: Props) {
   useEffect(() => {
     setBad(false)
     if (playingTrack.current && (playingTrack.current.dataset.clip !== target || !playingTrack.current.isConnected)) {
-      playingTrack.current.pause()
-      playingTrack.current = null
-      setPaused(true)
-      setPlaying('')
-      video.current?.pause()
+      resetPlayback()
     }
     if (!target) return
     const a = audioFor(target)

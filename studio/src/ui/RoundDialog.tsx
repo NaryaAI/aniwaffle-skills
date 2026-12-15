@@ -23,6 +23,7 @@ export function RoundDialog({
   lock,
   finish,
   connect,
+  changeVoice,
 }: {
   plan: RoundSetup
   state: StudioState
@@ -31,11 +32,14 @@ export function RoundDialog({
   lock: (v: boolean) => void
   finish: (key?: string) => Promise<void>
   connect: () => void
+  changeVoice: () => void
 }) {
   const [requestId] = useState(() => crypto.randomUUID())
   const [query, search] = useState('')
   const { line, mode, voice } = plan
   const casting = mode === 'voices'
+  const needsVoice = !casting && (!voice || voice.id.startsWith('local:'))
+  const latest = line.rounds?.filter((r) => r.mode === 'takes').at(-1)
   const options = plan.voices.filter((v) => !!auditionFor(line, v.id) || (!!plan.origin && !v.id.startsWith('local:')))
   const [selected, set] = useState(() => options.slice(0, 3))
   const [count, resize] = useState(3)
@@ -68,7 +72,7 @@ export function RoundDialog({
         confirm: true,
         ...(casting ? { voices: selected } : { count, vary }),
       })
-      await finish(result.round.key)
+      await finish(result.round.paths.length ? result.round.key : undefined)
     } catch (e) {
       fail(String(e))
     } finally {
@@ -76,6 +80,32 @@ export function RoundDialog({
       lock(false)
     }
   }
+  if (needsVoice)
+    return (
+      <section className="roundDialog">
+        <h2>{t('moreTakes')}</h2>
+        <div className="roundScript">
+          <b>
+            {line.role || line.id} · {voice?.label}
+          </b>
+          {line.text}
+        </div>
+        <p>{t('needWorkspaceVoice')}</p>
+        <div className="tools">
+          <button className="outline" onClick={close}>
+            {t('close')}
+          </button>
+          {latest && (
+            <button className="outline reviewRound" onClick={() => finish(latest.key)}>
+              {t('roundGroup')} · {latest.paths.length}
+            </button>
+          )}
+          <button className="primary" onClick={plan.origin ? changeVoice : connect}>
+            {t(plan.origin ? 'changeVoice' : 'signIn')}
+          </button>
+        </div>
+      </section>
+    )
   return (
     <section className="roundDialog" aria-busy={running}>
       <div>
@@ -193,7 +223,7 @@ export function RoundDialog({
               {t('close')}
             </button>
             {!started.current &&
-              (!plan.origin && options.length < 3 ? (
+              (!plan.origin && (!casting || options.length < 3) ? (
                 <button className="primary" onClick={connect}>
                   {t('signIn')}
                 </button>

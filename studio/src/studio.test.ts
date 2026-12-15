@@ -919,6 +919,42 @@ describe('casting and audition workflow', () => {
     await generate(backend, store, after, { id: 'hi', confirm: true })
     expect((await store.load()).lines[0].rounds).toEqual(after.lines[0].rounds)
   })
+  it('honors a stop that arrives before submission or while loading a large project', async () => {
+    const { revision } = await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
+    const backend = api()
+    const server = await serveStudio(store, backend)
+    const { origin, hash } = new URL(server.url)
+    const send = async (path: string, requestId: string) => {
+      const response = await fetch(origin + '/api/' + path, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + hash.slice(1), origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ requestId, id: 'hi', revision, confirm: true, mode: 'takes', count: 5 }),
+      })
+      return response.json()
+    }
+    let resume!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    try {
+      expect(await send('stop-round', 'early')).toEqual({ ok: true })
+      expect(await send('round', 'early')).toMatchObject({ stopped: true, completed: 0 })
+      const signature = vi.spyOn(store, 'signature').mockImplementationOnce(async () => {
+        await waiting
+        return 'busy'
+      })
+      const round = send('round', 'slow')
+      await vi.waitFor(() => expect(signature).toHaveBeenCalled())
+      expect(await send('stop-round', 'slow')).toEqual({ ok: true })
+      resume()
+      expect(await round).toMatchObject({ stopped: true, completed: 0 })
+      expect(backend.run).not.toHaveBeenCalled()
+      expect((await store.load()).revision).toBe(revision)
+    } finally {
+      resume()
+      await server.close()
+    }
+  })
   it('keeps partial recordings on stop or error without retrying a billed step', async () => {
     await store.init({ ...fixture, cast: [{ role: 'Mio', voiceId: 'default' }] })
     const backend = api()
