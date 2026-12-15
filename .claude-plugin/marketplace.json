@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "aniwaffle",
-      "description": "Aniwaffle Text to Speech and local game Voice Studio for dialogue, auditioning, and reviewed replacements.",
+      "description": "Aniwaffle Text to Speech and a standalone Voice Studio for games and visual novels. Match scenes, edit dialogue, import audio and compare takes.",
       "source": "./",
       "strict": false,
       "skills": [

@@ -1,0 +1,428 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, extname, join, resolve } from 'node:path'
+import { StudioError } from './error'
+import type { Choice, Line, Project, Take, Visual } from './types'
+
+export const manifest = '.aniwaffle/manifest.json'
+export const history = '.aniwaffle/last-apply.json'
+export const selection = '.aniwaffle/selection.json'
+const recordings = '.aniwaffle/takes/index.json'
+const skip = new Set(['node_modules', 'vendor', 'Library', 'Temp', 'coverage', 'target', '__pycache__'])
+const mime: Record<string, string> = {
+  '.aac': 'audio/aac',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.webm': 'audio/webm',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
+}
+export const contentType = (path: string) => mime[extname(path).toLowerCase()]
+export const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+export const revision = (value: unknown) => sha(JSON.stringify(value))
+export function check(ok: unknown, message: string): asserts ok {
+  if (!ok) throw new Error(message)
+}
+export function record(value: unknown): Record<string, unknown> {
+  check(value && typeof value === 'object' && !Array.isArray(value), 'Expected a JSON object.')
+  return value as Record<string, unknown>
+}
+export function str(value: unknown, key: string, max = 5000, optional = false): string {
+  if (optional && value === undefined) return ''
+  check(
+    typeof value === 'string' && (optional || value.trim()) && value.length <= max && !value.includes('\0'),
+    'Invalid ' + key,
+  )
+  return value
+}
+export function list(value: unknown, key: string, max = 10000): unknown[] {
+  check(Array.isArray(value) && value.length <= max, 'Invalid ' + key + ' (limit ' + max + ')')
+  return value
+}
+
+function parts(path: string) {
+  const components = path.split('/')
+  check(
+    !/[\\:\u0000-\u001f]/.test(path) &&
+      components.every(
+        (s, i) => s && (!s.startsWith('.') || (i === 0 && s === '.aniwaffle')) && !skip.has(s) && !/[. ]$/.test(s),
+      ),
+    'Use a relative project path without hidden directories, dot segments or drive letters: ' + path,
+  )
+  return components
+}
+
+const visuals = new Map(
+  Object.entries({
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.png': 'image/png',
+    '.avif': 'image/avif',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+  }),
+)
+export const visualType = (path: string) => visuals.get(extname(path).toLowerCase())
+function visual(raw: unknown): Visual | undefined {
+  if (raw === null || raw === undefined) return
+  const v = record(raw)
+  const path = str(v.path, 'visual.path', 1024)
+  parts(path)
+  const type = visualType(path)
+  check(type, 'Unsupported scene media: ' + path)
+  const kind = v.kind
+  check(kind === 'frame' || kind === 'background' || kind === 'animation', 'Use frame, background or animation.')
+  check(!type.startsWith('video/') || kind === 'animation', 'Use animation for a video clip.')
+  return { path, kind }
+}
+
+function audioPath(value: unknown) {
+  const path = str(value, 'audio path', 1024)
+  parts(path)
+  check(contentType(path), 'Unsupported audio file: ' + path)
+  return path
+}
+
+export function parseTake(raw: unknown, defaultText: string): Take {
+  const t = record(raw)
+  const path = audioPath(t.path)
+  return {
+    path,
+    label: str(t.label, 'label', 256, true) || basename(path),
+    text: t.text === undefined ? defaultText : str(t.text, 'text', 5000, true),
+    voiceId: str(t.voiceId, 'voiceId', 256, true) || undefined,
+  }
+}
+
+export function parseLine(raw: unknown): Line {
+  const r = record(raw)
+  const text = str(r.text, 'text', 5000, true)
+  const kind = r.kind ?? 'voice'
+  check(kind === 'voice' || kind === 'music' || kind === 'sfx' || kind === 'unknown', 'Invalid kind')
+  const path = r.path === null ? null : audioPath(r.path)
+  check(path || (text.trim() && kind === 'voice'), 'Unvoiced lines need dialogue text.')
+  const takes = list(r.takes ?? [], 'takes', 200).map((t) => parseTake(t, text))
+  check(new Set([path, ...takes.map((t) => t.path)]).size === takes.length + 1, 'Duplicate take for ' + path)
+  return {
+    id: str(r.id, 'id', 1024),
+    path,
+    text,
+    kind,
+    role: str(r.role, 'role', 256, true),
+    visual: visual(r.visual),
+    scene: str(r.scene, 'scene', 512, true),
+    source: str(r.source, 'source', 1024, true),
+    voiceId: str(r.voiceId, 'voiceId', 256, true),
+    takes,
+  }
+}
+
+function parseChoice(raw: unknown): Choice {
+  const r = record(raw)
+  return {
+    id: str(r.id, 'id', 1024),
+    path: r.path === null ? null : audioPath(r.path),
+    originalSha256: r.path === null && r.originalSha256 === null ? null : str(r.originalSha256, 'original hash', 64),
+    take: audioPath(r.take),
+    takeSha256: str(r.takeSha256, 'take hash', 64),
+    text: str(r.text, 'text', 5000, true),
+    voiceId: str(r.voiceId, 'voiceId', 256, true) || undefined,
+  }
+}
+
+export function assertRevision(state: Project, expected: unknown) {
+  if (state.revision !== expected)
+    throw new StudioError({
+      message: 'Run list again and reconcile the current revision.',
+      code: 'studio_revision_conflict',
+      status: 409,
+      retryable: false,
+    })
+}
+function missing(err: unknown) {
+  return (err as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+// The browser addresses cues, never arbitrary files. Check every component, including
+// generated output directories, even if the manifest came from a trusted agent.
+export class StudioProject {
+  private constructor(readonly root: string) {}
+  static async open(dir = '.') {
+    const root = await realpath(resolve(dir))
+    check((await stat(root)).isDirectory(), 'Expected a game directory.')
+    return new StudioProject(root)
+  }
+  async file(path: string, createParents = false) {
+    let current = this.root
+    const segments = parts(path)
+    for (const [i, part] of segments.entries()) {
+      current = join(current, part)
+      const parent = i !== segments.length - 1
+      if (parent && createParents) {
+        await mkdir(current, { mode: 0o700 }).catch((e) => {
+          if (e.code !== 'EEXIST') throw e
+        })
+      }
+      const info = await lstat(current).catch((e) => {
+        if (!missing(e)) throw e
+        return null
+      })
+      if (info)
+        check(
+          !info.isSymbolicLink() && (parent ? info.isDirectory() : info.isFile() && info.nlink === 1),
+          'Unsafe project path: ' + path,
+        )
+    }
+    return current
+  }
+  async bytes(path: string) {
+    const file = await this.file(audioPath(path))
+    const info = await stat(file)
+    check(info.size > 0 && info.size <= 100 * 1024 * 1024, 'Audio must be 1 byte to 100 MB: ' + path)
+    return readFile(file)
+  }
+  async sceneBytes(path: string) {
+    check(visualType(path), 'Unsupported scene format.')
+    const file = await this.file(path)
+    const { size } = await stat(file)
+    check(size > 0 && size <= 32 * 1024 * 1024, 'Use a still or short clip up to 32 MB.')
+    return readFile(file)
+  }
+  async read(path: string) {
+    const file = await this.file(path)
+    try {
+      check((await stat(file)).size <= 16 * 1024 * 1024, 'Project JSON too large: ' + path)
+      return record(JSON.parse(await readFile(file, 'utf8')))
+    } catch (e) {
+      if (missing(e)) return null
+      if (e instanceof SyntaxError) throw new Error('Invalid JSON in ' + path)
+      throw e
+    }
+  }
+  async write(path: string, value: unknown) {
+    const bytes = JSON.stringify(value, null, 2) + '\n'
+    check(Buffer.byteLength(bytes) <= 16 * 1024 * 1024, 'Too much project data.')
+    await this.replace(path, Buffer.from(bytes))
+  }
+  async replace(path: string, data: Buffer, mode = 0o600) {
+    const file = await this.file(path, true)
+    const temp = file + '.' + randomUUID() + '.tmp'
+    await writeFile(temp, data, { mode, flag: 'wx' })
+    try {
+      await rename(temp, file)
+    } finally {
+      await rm(temp, { force: true })
+    }
+  }
+  async scan(match: (path: string) => unknown = contentType) {
+    const found: string[] = []
+    let visited = 0
+    const walk = async (base: string) => {
+      for (const entry of await readdir(join(this.root, base), { withFileTypes: true })) {
+        check(++visited <= 100000, 'Large project. Ask your agent to create ' + manifest)
+        if (entry.name.startsWith('.') || skip.has(entry.name) || entry.isSymbolicLink()) continue
+        const path = base + entry.name
+        if (entry.isDirectory()) await walk(path + '/')
+        if (entry.isFile() && match(path)) found.push(path)
+      }
+    }
+    await walk('')
+    return found.sort()
+  }
+  async inventory() {
+    return {
+      version: 1,
+      project: basename(this.root),
+      mode: 'files',
+      lines: (await this.scan()).map((path) => ({ id: path, path, kind: 'unknown' })),
+    }
+  }
+  // The editor and independent CLI processes can both write. Serialize the short
+  // read/validate/rename section only, never hold this while waiting for speech.
+  async mutate<T>(work: () => Promise<T>) {
+    const lock = await this.file('.aniwaffle/studio.lock', true)
+    try {
+      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      throw new StudioError({
+        message:
+          'Studio write in progress. If interrupted, check the PID in .aniwaffle/studio.lock before removing it.',
+        code: 'studio_busy',
+        status: 409,
+        retryable: true,
+      })
+    }
+    try {
+      return await work()
+    } finally {
+      await rm(lock, { force: true })
+    }
+  }
+  async init(input: Record<string, unknown>) {
+    return this.mutate(async () => {
+      check(!(await this.read(manifest)), 'A manifest already exists. Run list and edit the existing manifest.')
+      const data = Object.keys(input).length ? input : await this.inventory()
+      const result = await this.validate(await this.load(data))
+      const body = JSON.stringify(data, null, 2) + '\n'
+      check(Buffer.byteLength(body) <= 16 * 1024 * 1024, 'Manifest is too large.')
+      await writeFile(await this.file(manifest, true), body, { mode: 0o600, flag: 'wx' })
+      return result
+    })
+  }
+  async edit(expected: unknown, changes: unknown, allowScan = false) {
+    return this.mutate(async () => {
+      const current = await this.read(manifest)
+      const data = current ?? (allowScan ? await this.inventory() : null)
+      check(data, 'Create a manifest with init first.')
+      assertRevision(await this.load(current ?? undefined), expected)
+      const rows = new Map(
+        list(data.lines, 'lines')
+          .map(record)
+          .map((r) => [r.id, r]),
+      )
+      const edited = new Set<string>()
+      for (const item of list(changes, 'changes', 500)) {
+        const change = record(item)
+        const id = str(change.id, 'id', 1024)
+        const row = rows.get(id)
+        check(row && !edited.has(id), 'Unknown or duplicate line id: ' + id)
+        edited.add(id)
+        const { take, ...fields } = change
+        check(
+          Object.keys(fields).every((key) =>
+            ['id', 'role', 'scene', 'visual', 'text', 'kind', 'source', 'voiceId'].includes(key),
+          ),
+          'Unexpected line field.',
+        )
+        // Freeze a pre-existing take's transcript before changing the cue text.
+        if (fields.text !== undefined && row.takes)
+          row.takes = list(row.takes, 'takes').map((t) => ({ text: row.text ?? '', ...record(t) }))
+        Object.assign(row, fields)
+        if (take !== undefined) row.takes = [...list(row.takes ?? [], 'takes'), take]
+      }
+      check(edited.size, 'Provide at least one change.')
+      const result = await this.validate(await this.load(data))
+      assertRevision(await this.load(), expected)
+      await this.write(manifest, data)
+      return { ...result, edited: [...edited] }
+    })
+  }
+  async signature() {
+    return Promise.all(
+      [manifest, recordings, selection, history].map(async (path) => {
+        try {
+          const info = await stat(await this.file(path), { bigint: true })
+          return [info.ino, info.ctimeNs, info.size].join('-')
+        } catch (e) {
+          if (missing(e)) return ''
+          throw e
+        }
+      }),
+    ).then((values) => values.join('/'))
+  }
+  async load(proposal?: Record<string, unknown>): Promise<Project> {
+    const data = proposal ?? (await this.read(manifest))
+    check(!data || data.version === 1, 'Expected version 1 in ' + manifest)
+    const mode = data?.mode ?? 'files'
+    check(mode === 'files' || mode === 'packed', 'Expected mode files or packed.')
+    const lines = list(data ? data.lines : (await this.inventory()).lines, 'lines').map(parseLine)
+    const keys = new Map(lines.map((l) => [l.id, l]))
+    check(keys.size === lines.length, 'Every line needs a unique id.')
+    const generated = await this.read(recordings)
+    for (const raw of list(generated?.takes ?? [], 'generated takes')) {
+      const r = record(raw)
+      const line = keys.get(str(r.id, 'id', 1024))
+      if (line && r.original === line.path) {
+        const take = parseTake(r, line.text)
+        if (take.path !== line.path && !line.takes.some((t) => t.path === take.path)) line.takes.push(take)
+      }
+    }
+    const saved = await this.read(selection)
+    const choices = list(saved?.lines ?? [], 'selection').map(parseChoice)
+    check(new Set(choices.map((c) => c.id)).size === choices.length, 'Duplicate selection.')
+    const project = str(data?.project, 'project', 256, true) || basename(this.root)
+    const source = data ? 'manifest' : 'scan'
+    const audioRevision = revision(await this.read(history))
+    return {
+      project,
+      source,
+      mode,
+      lines,
+      choices,
+      audioRevision,
+      revision: revision({ project, source, mode, lines, choices, audioRevision }),
+    }
+  }
+  async validate(project: Project) {
+    const paths = new Set(project.lines.flatMap((l) => [...(l.path ? [l.path] : []), ...l.takes.map((t) => t.path)]))
+    const media = new Set(project.lines.flatMap((l) => (l.visual ? [l.visual.path] : [])))
+    for (const path of media) {
+      const { size } = await stat(await this.file(path))
+      check(size > 0 && size <= 32 * 1024 * 1024, 'Invalid scene size: ' + path)
+    }
+    for (const path of paths) {
+      const info = await stat(await this.file(path))
+      check(info.size > 0 && info.size <= 100 * 1024 * 1024, 'Invalid audio size: ' + path)
+    }
+    return {
+      project: project.project,
+      source: project.source,
+      mode: project.mode,
+      lines: project.lines.length,
+      files: paths.size,
+      visuals: media.size,
+      illustrated: project.lines.filter((l) => l.visual).length,
+      selected: project.choices.length,
+      revision: project.revision,
+    }
+  }
+  async select(
+    state: Project,
+    id: string,
+    path: string | null,
+    reviewed?: Pick<Choice, 'originalSha256' | 'takeSha256'>,
+  ) {
+    const choices = state.choices.filter((c) => c.id !== id)
+    if (path !== null) {
+      const line = state.lines.find((x) => x.id === id)
+      const take = line?.takes.find((t) => t.path === path)
+      check(line && take, 'Unknown take.')
+      const originalSha256 = line.path ? sha(await this.bytes(line.path)) : null
+      const takeSha256 = sha(await this.bytes(take.path))
+      if (reviewed && (reviewed.originalSha256 !== originalSha256 || reviewed.takeSha256 !== takeSha256)) {
+        throw new StudioError({
+          status: 409,
+          code: 'studio_audio_changed',
+          message: 'Audio changed on disk. Refresh and listen again before selecting.',
+          retryable: false,
+        })
+      }
+      choices.push({
+        id,
+        path: line.path,
+        originalSha256,
+        take: take.path,
+        takeSha256,
+        text: take.text,
+        voiceId: take.voiceId,
+      })
+    }
+    await this.mutate(async () => {
+      assertRevision(await this.load(), state.revision)
+      await this.write(selection, { version: 1, project: state.project, mode: state.mode, lines: choices })
+    })
+  }
+  async saveTake(line: Line, take: Take, expected?: string) {
+    await this.mutate(async () => {
+      if (expected !== undefined) assertRevision(await this.load(), expected)
+      const previous = await this.read(recordings)
+      const takes = list(previous?.takes ?? [], 'generated takes', 9999)
+      await this.write(recordings, { version: 1, takes: [...takes, { id: line.id, original: line.path, ...take }] })
+    })
+  }
+}

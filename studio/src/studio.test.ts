@@ -1,0 +1,502 @@
+import { execFile } from 'node:child_process'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { runCli } from './cli'
+import { generate } from './speech'
+import { serveStudio } from './server'
+import { manifest, StudioProject } from './project'
+import { changeFiles } from './changes'
+
+let dir: string
+let store: StudioProject
+let env: NodeJS.ProcessEnv
+const fixture = {
+  version: 1,
+  project: 'Station',
+  lines: [
+    { id: 'hi', role: 'Mio', text: 'Hello!', path: 'hi.wav', takes: [{ label: 'Warm', path: 'take.wav' }] },
+    { id: 'bye', role: 'Nana', scene: 'Ending', path: 'bye.wav' },
+  ],
+}
+const entry = fileURLToPath(new URL('../../skills/aniwaffle-voice-studio/scripts/studio.mjs', import.meta.url))
+const cli = async (...argv: string[]) =>
+  JSON.parse(
+    (await promisify(execFile)(process.execPath, [entry, ...argv, '--json'], { env, cwd: dir, timeout: 12000 })).stdout,
+  ).data
+async function call(argv: string[]) {
+  const stdout = vi.fn(),
+    stderr = vi.fn()
+  const code = await runCli({
+    argv: [...argv, '--dir', dir, '--json'],
+    env,
+    writeOut: stdout,
+    writeErr: stderr,
+  })
+  return { code, ...JSON.parse((stdout.mock.calls[0] ?? stderr.mock.calls[0])![0]) }
+}
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'voice studio '))
+  env = { HOME: dir, PATH: '' }
+  store = await StudioProject.open(dir)
+  for (const file of ['hi.wav', 'bye.wav', 'take.wav']) await writeFile(join(dir, file), 'sound of ' + file)
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+describe('agent commands', () => {
+  it('scans without changing the game, validates manifests and paginates by stable id', async () => {
+    await mkdir(join(dir, 'node_modules'))
+    await writeFile(join(dir, 'node_modules', 'ignore.wav'), 'no')
+    await symlink(join(dir, 'take.wav'), join(dir, 'link.wav'))
+    const scan = await call(['scan'])
+    expect(scan.data.lines.map((l: { id: string }) => l.id)).toEqual(['bye.wav', 'hi.wav', 'take.wav'])
+    expect(await store.read(manifest)).toBeNull()
+    expect(await call(['init', '--input', JSON.stringify(fixture)])).toMatchObject({
+      code: 0,
+      data: { lines: 2, files: 3 },
+    })
+    expect(await call(['init'])).toMatchObject({ code: 2 })
+    expect(await call(['list', '-f', 'limit=1'])).toMatchObject({
+      data: { nextOffset: 1, total: 2, lines: [{ id: 'hi' }] },
+    })
+    expect(await call(['list', '-f', 'query=ending'])).toMatchObject({ data: { total: 1, lines: [{ id: 'bye' }] } })
+    expect(await call(['check'])).toMatchObject({ data: { source: 'manifest', files: 3 } })
+    expect(await call(['list', '-f', 'limit=-3'])).toMatchObject({ code: 2 })
+  })
+  it('edits a batch atomically, freezes take text and rejects stale or partial updates', async () => {
+    const { revision } = await store.init(fixture)
+    const change = (changes: unknown[]) => call(['edit', '--input', JSON.stringify({ revision, changes })])
+    expect(
+      await change([
+        { id: 'hi', text: 'Oops' },
+        { id: 'wrong', text: 'Oops' },
+      ]),
+    ).toMatchObject({ code: 2 })
+    expect(await change([{ id: 'hi', take: { path: 'missing.wav' } }])).toMatchObject({ code: 2 })
+    expect((await store.load()).revision).toBe(revision)
+    const edited = await change([
+      { id: 'hi', text: 'New' },
+      { id: 'bye', voiceId: 'voice2', take: { path: 'take.wav' } },
+    ])
+    expect(edited).toMatchObject({ code: 0, data: { edited: ['hi', 'bye'] } })
+    const state = await store.load()
+    expect(state.lines[0]).toMatchObject({ text: 'New', takes: [{ text: 'Hello!' }] })
+    expect(await change([{ id: 'hi', text: 'Late' }])).toMatchObject({
+      code: 5,
+      error: { code: 'studio_revision_conflict' },
+    })
+    const choose = (revision: string, take: string | null) =>
+      call(['choose', '--input', JSON.stringify({ revision, id: 'hi', take })])
+    const saved = await choose(state.revision, 'take.wav')
+    expect(saved.data.choices[0]).toMatchObject({ id: 'hi', text: 'Hello!', take: 'take.wav' })
+    expect(await choose(state.revision, null)).toMatchObject({ code: 5 })
+    expect(await choose(saved.data.revision, null)).toMatchObject({ data: { choices: [] } })
+    expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
+  })
+  it('starts detached, serves only local session assets, follows atomic edits, and releases the listener', async () => {
+    await store.init(fixture)
+    const { url } = await cli('start', '--offline', '--no-open')
+    try {
+      const { origin, hash } = new URL(url)
+      expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:/)
+      const headers = { authorization: 'Bearer ' + hash.slice(1) }
+      expect(await cli('start', '--offline', '--no-open')).toMatchObject({ url, reused: true })
+      expect(await cli('status')).toMatchObject({ running: true, origin: null })
+      expect((await fetch(origin + '/api/state')).status).toBe(401)
+      expect(
+        (await fetch(origin + '/api/state', { headers: { ...headers, origin: 'https://other.example' } })).status,
+      ).toBe(403)
+      expect((await fetch(origin + '/api/select', { method: 'POST', headers })).status).toBe(403)
+      expect((await fetch(origin + '/studio.js')).status).toBe(200)
+      expect((await fetch(origin + '/studio.css')).status).toBe(200)
+      const read = () => fetch(origin + '/api/state', { headers }).then((r) => r.json())
+      const state = await read()
+      expect(state.lines).toHaveLength(2)
+      expect((await fetch(origin + '/api/state?revision=' + state.revision, { headers })).status).toBe(204)
+      await writeFile(join(dir, 'replace'), JSON.stringify({ ...fixture, project: 'Edited' }))
+      await rename(join(dir, 'replace'), join(dir, manifest))
+      expect((await read()).project).toBe('Edited')
+      expect((await fetch(origin + '/api/audio?id=hi&take=bye.wav', { headers })).status).toBe(404)
+      expect(await (await fetch(origin + '/api/audio?id=hi', { headers })).text()).toBe('sound of hi.wav')
+      const audioHash = async (query: string) =>
+        (await fetch(origin + '/api/audio?id=hi' + query, { headers })).headers.get('x-audio-sha256')
+      const reviewed = { originalSha256: await audioHash(''), takeSha256: await audioHash('&take=take.wav') }
+      const post = (revision: string) =>
+        fetch(origin + '/api/select', {
+          headers: { ...headers, origin, 'Content-Type': 'application/json' },
+          method: 'POST',
+          body: JSON.stringify({ revision, id: 'hi', take: 'take.wav', ...reviewed }),
+        })
+      expect((await post(state.revision)).status).toBe(409)
+      await writeFile(join(dir, 'take.wav'), 'unheard new take')
+      expect((await post((await read()).revision)).status).toBe(409)
+      expect((await read()).choices).toEqual([])
+      reviewed.takeSha256 = await audioHash('&take=take.wav')
+      expect((await post((await read()).revision)).status).toBe(200)
+      expect((await read()).choices[0].id).toBe('hi')
+      const offline = await fetch(origin + '/api/voices', {
+        headers: { ...headers, origin, 'Content-Type': 'application/json' },
+        method: 'POST',
+        body: JSON.stringify({ revision: (await read()).revision }),
+      })
+      expect(offline.status).toBe(403)
+    } finally {
+      expect(await cli('stop')).toEqual({ stopped: true })
+    }
+    expect(await cli('status')).toEqual({ running: false })
+  }, 25000)
+  it('imports external audio offline through the CLI or multipart upload, never overwriting or selecting it', async () => {
+    const { revision } = await store.init(fixture)
+    const file = join(dir, '外部.wav')
+    const args = ['import', '--input', JSON.stringify({ id: 'hi', file, revision })]
+    await writeFile(file, 'plain text masquerading as audio')
+    expect(await call(args)).toMatchObject({ code: 2 })
+    expect((await store.load()).revision).toBe(revision)
+    const clip = Buffer.alloc(60)
+    clip.write('RIFF')
+    clip.writeUInt32LE(52, 4)
+    clip.write('WAVE', 8)
+    await writeFile(file, clip)
+    const imported = await call(args)
+    expect(imported.data.take).toMatchObject({ label: '外部.wav', text: 'Hello!' })
+    await rm(file)
+    expect(await readFile(join(dir, imported.data.take.path))).toEqual(clip)
+    expect(await call(args)).toMatchObject({ code: 5 })
+    const server = await serveStudio(store)
+    try {
+      const { origin, hash } = new URL(server.url)
+      const body = new FormData()
+      body.set('id', 'hi')
+      body.set('revision', imported.data.revision)
+      body.set('file', new Blob([clip]), 'session.wav')
+      const response = await fetch(origin + '/api/import', {
+        method: 'POST',
+        headers: { origin, authorization: 'Bearer ' + hash.slice(1) },
+        body,
+      })
+      expect(response.status).toBe(200)
+      const uploaded = await response.json()
+      expect(uploaded.take.path).not.toBe(imported.data.take.path)
+      expect(await readFile(join(dir, uploaded.take.path))).toEqual(clip)
+      expect((await store.load()).choices).toEqual([])
+      expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
+    } finally {
+      await server.close()
+    }
+  })
+  it('runs from the single installed skill with no dependency or platform CLI', async () => {
+    const installed = join(dir, '.agents/skills/aniwaffle-voice-studio')
+    await cp(join(entry, '../..'), installed, { recursive: true })
+    const local = join(installed, 'scripts/studio.mjs')
+    const read = async (cmd: string) =>
+      JSON.parse((await promisify(execFile)(process.execPath, [local, cmd, '--json'], { env, cwd: dir })).stdout).data
+    expect(await read('doctor')).toEqual({ offline: true, tts: false, voices: false, design: false })
+    expect((await read('list')).total).toBe(3)
+    expect(await call(['generate'])).toMatchObject({ code: 2 })
+    expect(await call(['start', '--online', '--no-open'])).toMatchObject({ error: { code: 'cli_missing' } })
+  })
+})
+
+describe('project boundaries and replacement', () => {
+  it('rejects duplicate ids, path escapes, symlinks and missing assets without writing a manifest', async () => {
+    await symlink(tmpdir(), join(dir, 'outside'))
+    for (const path of [
+      '../file.wav',
+      '/file.wav',
+      'a\\b.wav',
+      'C:/file.wav',
+      'outside/link.wav',
+      '.git/clip.wav',
+      'hello.txt',
+      'missing.wav',
+    ]) {
+      await expect(store.init({ version: 1, lines: [{ id: 'a', path }] })).rejects.toThrow()
+    }
+    await expect(store.init({ ...fixture, lines: [fixture.lines[0], fixture.lines[0]] })).rejects.toThrow('unique')
+    expect(await store.read(manifest)).toBeNull()
+    await rm(join(dir, '.aniwaffle'), { recursive: true })
+    await symlink(tmpdir(), join(dir, '.aniwaffle'))
+    await expect(store.init(fixture)).rejects.toThrow('Unsafe')
+  })
+  it('previews before applying, refuses stale files and restores original bytes', async () => {
+    await store.init(fixture)
+    await store.select(await store.load(), 'hi', 'take.wav')
+    const preview = await changeFiles(store, false)
+    expect(preview.preview).toBe(true)
+    const path = join(dir, 'hi.wav')
+    expect(await readFile(path, 'utf8')).toBe('sound of hi.wav')
+    await expect(changeFiles(store, false, 'wrong')).rejects.toThrow()
+    await writeFile(path, 'external edit')
+    await expect(changeFiles(store, false, preview.confirm)).rejects.toThrow('changed')
+    await writeFile(path, 'sound of hi.wav')
+    await changeFiles(store, false, preview.confirm)
+    expect(await readFile(path, 'utf8')).toBe('sound of take.wav')
+    const undo = await changeFiles(store, true)
+    await writeFile(path, 'new edit')
+    await expect(changeFiles(store, true, undo.confirm)).rejects.toThrow('changed')
+    await writeFile(path, 'sound of take.wav')
+    await changeFiles(store, true, undo.confirm)
+    expect(await readFile(path, 'utf8')).toBe('sound of hi.wav')
+    await expect(changeFiles(store, true)).rejects.toThrow()
+  })
+  it('clears an applied batch so a second edit does not include stale original hashes', async () => {
+    await store.init(fixture)
+    const initial = await store.load()
+    await store.select(initial, 'hi', 'take.wav')
+    await changeFiles(store, false, (await changeFiles(store, false)).confirm)
+    const next = await store.load()
+    expect(next.audioRevision).not.toBe(initial.audioRevision)
+    expect(next.choices).toEqual([])
+    await store.edit(next.revision, [{ id: 'bye', take: { path: 'take.wav' } }])
+    await store.select(await store.load(), 'bye', 'take.wav')
+    expect((await changeFiles(store, false)).files.map((f) => f.path)).toEqual(['bye.wav'])
+  })
+  it('hands packed and shared assets back to the agent', async () => {
+    await store.init({ ...fixture, mode: 'packed' })
+    await store.select(await store.load(), 'hi', 'take.wav')
+    await expect(changeFiles(store, false)).rejects.toThrow('Packed')
+    await store.write(manifest, { ...fixture, lines: [...fixture.lines, { id: 'copy', path: 'hi.wav' }] })
+    await expect(changeFiles(store, false)).rejects.toThrow('Shared')
+  })
+})
+
+describe('workspace boundary', () => {
+  it('never retries the platform after a completed preview conflicts with a local index write', async () => {
+    await store.init(fixture)
+    const lock = join(dir, '.aniwaffle/studio.lock')
+    const run = vi.fn(async (_name: string, _input: unknown, output?: string) => {
+      await writeFile(lock, 'test')
+      const wav = Buffer.alloc(76)
+      wav.write('RIFF')
+      wav.writeUInt32LE(68, 4)
+      wav.write('WAVE', 8)
+      await writeFile(output!, wav, { mode: 0o600 })
+      return { requestId: 'test-req' }
+    })
+    const api = { apiOrigin: 'https://studio.example', designSupported: true, run }
+    const input = { id: 'hi', confirm: true, draftId: 'vd_0123456789abcdefghijkl' }
+    const error = await generate(api, store, await store.load(), input).catch((e) => e)
+    expect(error).toMatchObject({ code: 'studio_take_saved', retryable: false, requestId: 'test-req' })
+    const path = error.message.match(/\.aniwaffle\/takes\/[a-f0-9-]+\.wav/)[0]
+    expect((await store.bytes(path)).length).toBe(76)
+    expect(run).toHaveBeenCalledTimes(1)
+    await rm(lock)
+    await store.edit((await store.load()).revision, [{ id: 'hi', take: { path } }])
+    expect((await store.load()).lines[0]?.takes[1]?.path).toBe(path)
+  })
+  it('gates generation and uses existing account-scoped Voice Design routes without exposing credentials', async () => {
+    const { revision } = await store.init(fixture)
+    const draftId = 'vd_0123456789abcdefghijkl'
+    const token = 'awc_' + 'a'.repeat(64)
+    const calls: string[] = []
+    const server = await serveStudio(store, {
+      apiOrigin: 'https://studio.example',
+      designSupported: true,
+      organizationId: 'org',
+      run: async (cmd, args, output) => {
+        calls.push(cmd)
+        if (cmd === 'voices list')
+          return {
+            voices: [
+              { id: 'v', label: 'Mio', secret: token },
+              { id: 'd', label: 'Disabled', enabled: false },
+            ],
+          }
+        if (cmd === 'voices design-capabilities') return { available: true, languages: ['ja', 'en'] }
+        if (cmd === 'voices preview-design') {
+          expect(args).toEqual({ draftId, text: 'Hello' })
+          await writeFile(output!, wav(), { mode: 0o600, flag: 'wx' })
+          return { durationMs: 100 }
+        }
+        return { draftId, language: 'ja', state: 'draft' }
+      },
+    })
+    try {
+      const { origin, hash } = new URL(server.url)
+      const headers = { authorization: 'Bearer ' + hash.slice(1), origin, 'Content-Type': 'application/json' }
+      const post = (path: string, data: object) =>
+        fetch(origin + '/api/' + path, { method: 'POST', headers, body: JSON.stringify({ revision, ...data }) })
+      const audio = { id: 'hi', text: 'Hello', draftId }
+      expect(await (await fetch(origin + '/api/state', { headers })).text()).not.toContain(token)
+      expect((await post('generate', audio)).status).toBe(400)
+      expect(calls).toEqual([])
+      expect(await (await post('voices', {})).json()).toEqual([{ id: 'v', label: 'Mio' }])
+      expect(await (await post('design', { action: 'capabilities' })).json()).toMatchObject({ available: true })
+      expect(
+        await (await post('design', { action: 'design', description: 'Clear', language: 'ja' })).json(),
+      ).toMatchObject({
+        draftId,
+      })
+      const data = await (await post('generate', { ...audio, confirm: true, path: 'hi.wav' })).json()
+      expect(data.take.path).toMatch(/^\.aniwaffle\/takes\/.+\.wav$/)
+      expect((await stat(join(dir, data.take.path))).mode & 0o777).toBe(0o600)
+      expect((await store.load()).lines[0]?.takes).toHaveLength(2)
+      expect((await store.load()).choices).toHaveLength(0)
+      expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
+      expect(calls.filter((p) => p === 'voices preview-design')).toHaveLength(1)
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+function wav() {
+  const data = Buffer.alloc(80)
+  data.write('RIFF')
+  data.writeUInt32LE(72, 4)
+  data.write('WAVE', 8)
+  return data
+}
+
+describe('script and scene context', () => {
+  it('maps literal Ren’Py dialogue, background and movie references and handles a first recording', async () => {
+    await mkdir(join(dir, 'game'))
+    const script = `define m = Character("Mio")
+image bg platform = "train.jpg"
+image bg tunnel = Movie(play="night.webm")
+label station:
+    scene bg platform with fade
+    voice "arrive.wav"
+    m "待って！" id arrival
+    "No train."
+    scene bg tunnel
+    m "Let's go!"
+    python:
+        "ignore me"
+    scene expression world
+    m "Where?"
+`
+    await writeFile(join(dir, 'game/script.rpy'), script)
+    for (const f of ['train.jpg', 'night.webm', 'arrive.wav']) await writeFile(join(dir, 'game', f), f)
+    const { plan, warnings } = await cli('renpy')
+    expect(warnings[0]).toContain('unresolved scene')
+    expect(await store.read(manifest)).toBeNull()
+    expect(plan.lines).toHaveLength(4)
+    expect(plan.lines[0]).toMatchObject({
+      id: 'arrival',
+      path: 'game/arrive.wav',
+      role: 'Mio',
+      scene: 'station',
+      source: 'game/script.rpy:7',
+      visual: { kind: 'background', path: 'game/train.jpg' },
+    })
+    expect(plan.lines[1]).toMatchObject({ path: null, text: 'No train.', visual: { kind: 'background' } })
+    expect(plan.lines[2].visual).toEqual({ kind: 'animation', path: 'game/night.webm' })
+    expect(plan.lines[3].visual).toBeUndefined()
+    expect(await store.init(plan)).toMatchObject({ illustrated: 3, visuals: 2, files: 1 })
+    const file = join(dir, 'new.wav')
+    await writeFile(file, wav())
+    const id = plan.lines[1].id
+    const result = await cli('import', '--input', JSON.stringify({ id, file, revision: (await store.load()).revision }))
+    const pick = await cli(
+      'choose',
+      '--input',
+      JSON.stringify({ id, take: result.take.path, revision: result.revision }),
+    )
+    expect(pick.choices[0]).toMatchObject({ id, path: null, originalSha256: null })
+    await expect(changeFiles(store, false)).rejects.toThrow('No original')
+    expect(await readFile(join(dir, 'game/script.rpy'), 'utf8')).toBe(script)
+  })
+  it('persists the first script edit during a scan and refuses stale saves', async () => {
+    const server = await serveStudio(store)
+    try {
+      const { origin, hash } = new URL(server.url)
+      const headers = { authorization: 'Bearer ' + hash.slice(1), origin, 'content-type': 'application/json' }
+      const revision = (await store.load()).revision
+      const save = (text: string) =>
+        fetch(origin + '/api/script', {
+          headers,
+          method: 'POST',
+          body: JSON.stringify({ revision, id: 'hi.wav', text }),
+        })
+      expect((await save('Almost there.')).status).toBe(200)
+      expect((await save('Oops.')).status).toBe(409)
+      expect(await cli('list', '-f', 'id=hi.wav')).toMatchObject({
+        source: 'manifest',
+        lines: [{ text: 'Almost there.' }],
+      })
+    } finally {
+      await server.close()
+    }
+  })
+  it('serves only the visual mapped to the authorized cue', async () => {
+    await writeFile(join(dir, 'train.jpg'), 'image')
+    await symlink(join(dir, 'train.jpg'), join(dir, 'other.jpg'))
+    const withImage = (path: string) => ({
+      ...fixture,
+      lines: [{ ...fixture.lines[0], visual: { kind: 'frame', path } }, fixture.lines[1]],
+    })
+    for (const path of ['../file.jpg', 'file.svg', 'other.jpg', 'https://example.org/1.jpg', 'clip.mp4'])
+      await expect(store.init(withImage(path))).rejects.toThrow()
+    await store.init(withImage('train.jpg'))
+    const server = await serveStudio(store)
+    try {
+      const { origin, hash } = new URL(server.url)
+      const read = (id: string, path: string, auth = true) =>
+        fetch(origin + '/api/visual?id=' + id + '&path=' + path, {
+          headers: auth ? { authorization: 'Bearer ' + hash.slice(1) } : {},
+        })
+      expect((await read('hi', 'train.jpg', false)).status).toBe(401)
+      expect((await read('bye', 'train.jpg')).status).toBe(404)
+      expect((await read('hi', 'other.jpg')).status).toBe(404)
+      expect(await (await read('hi', 'train.jpg')).text()).toBe('image')
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+it('uses the public CLI, pins the workspace, sends dialogue via stdin and supports TTS without design', async () => {
+  const bin = join(dir, 'aniwaffle')
+  const text = '「Wait」 \n $(hello)'
+  await writeFile(
+    bin,
+    `#!${process.execPath}
+ const args=process.argv.slice(2),fs=require('node:fs')
+ const get=key=>args[args.indexOf(key)+1]
+ function done(data){console.log(JSON.stringify({ok:true,data}));process.exit(0)}
+ if(args.includes('--help')){
+   if(args.includes('design-capabilities'))process.exit(2)
+   done({usage:'help'})
+ }
+ if(args[0]==='status')done({apiOrigin:'https://speech.example',selectedOrganizationId:'my-org'})
+ if(get('--org')!=='my-org'||get('--origin')!=='https://speech.example'||args.join('').includes('Wait'))process.exit(1)
+ const body=JSON.parse(fs.readFileSync(0,'utf8'))
+ if(body.text!==${JSON.stringify(text)}||body.voiceId!=='mio'||body.outputFormat!=='pcm_48000')process.exit(1)
+ fs.writeFileSync(get('--output'),Buffer.from('${wav().toString('base64')}','base64'),{mode:0o600,flag:'wx'})
+ done({durationMs:1250,requestId:'req-1'})
+`,
+    { mode: 0o700 },
+  )
+  env.PATH = dir
+  expect(await cli('doctor')).toEqual({ offline: true, tts: true, voices: true, design: false })
+  const { revision } = await store.init(fixture)
+  const result = await cli(
+    'generate',
+    '--input',
+    JSON.stringify({ id: 'hi', voiceId: 'mio', text, confirm: true, revision }),
+  )
+  expect(result).toMatchObject({ take: { text, voiceId: 'mio' }, durationMs: 1250 })
+  expect(await store.bytes(result.take.path)).toEqual(wav())
+  expect((await store.load()).choices).toEqual([])
+})
+
+it('preserves the artifact and stops if a CLI exits ambiguously after writing to disk', async () => {
+  await store.init(fixture)
+  const run = vi.fn(async (_cmd: string, _input: unknown, path?: string) => {
+    await writeFile(path!, wav())
+    throw new Error('CLI interrupted')
+  })
+  const api = { run, apiOrigin: 'https://example.org', designSupported: false }
+  await expect(
+    generate(api, store, await store.load(), { id: 'hi', confirm: true, voiceId: 'Mio' }),
+  ).rejects.toMatchObject({ code: 'studio_output_unconfirmed', retryable: false })
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(await readFile(run.mock.calls[0][2]!)).toEqual(wav())
+  expect((await store.load()).lines[0].takes).toHaveLength(1)
+})

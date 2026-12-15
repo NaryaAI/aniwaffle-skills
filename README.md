@@ -14,9 +14,16 @@ Unified Aniwaffle Text to Speech skill covering:
 
 ### `aniwaffle-voice-studio` ([`skills/aniwaffle-voice-studio`](skills/aniwaffle-voice-studio))
 
-Ask your coding agent to “open Voice Studio for this game.” It maps the active dialogue and audio, handles custom game packs and uses the local CLI to review takes. The creator can import external recordings, compare them with the original and keep listening as the agent edits the manifest. No separate agent or API key is needed for offline review.
+Ask your coding agent to “open Voice Studio for this game or visual novel and match each line to its scene.” The skill includes a local editor, an agent CLI and the [scene mapping guide](skills/aniwaffle-voice-studio/references/scenes.md). Use English, Japanese or Chinese to edit dialogue, preview frames and animations, import a performance and compare takes. The agent handles engine-specific mapping and approved changes.
 
-Requires a build of `@aniwaffle/cli` that lists `aniwaffle studio --help`. Check for that command before installing or upgrading. Start a local-only session with `aniwaffle studio start --offline --json`. The CLI ships a snapshot of this skill for offline installation via `aniwaffle skills install -f skill=voice-studio`. Use either that copy or the skill from this repository.
+Copy the complete skill folder. From this repository, with Node.js 20.3+ installed, try the following.
+
+```sh
+STUDIO="$PWD/skills/aniwaffle-voice-studio/scripts/studio.mjs"
+node "$STUDIO" start --dir /path/to/game
+```
+
+Offline review needs only Node.js. To synthesize speech, install `@aniwaffle/cli`, run `aniwaffle login`, and select a workspace. Run `node "$STUDIO" doctor --json` for available commands. Stop the offline session with `node "$STUDIO" stop --dir /path/to/game`, then start again with `--online`. Voice Design requires support from both the CLI and workspace. See [SKILL.md](skills/aniwaffle-voice-studio/SKILL.md) for the Ren’Py importer, manifest format, JSON commands and review workflow.
 
 ## Installation
 
@@ -47,6 +54,10 @@ Copy the desired skill directory from `skills/` into your agent's skills directo
 
 - **Codex:** `~/.agents/skills/aniwaffle/`
 - **Claude Code:** `~/.claude/skills/aniwaffle/`
+
+## Developing Voice Studio
+
+Edit the TypeScript and React source in [studio/src](studio/src). Run `cd studio && npm ci && npm run build && npm test` with Node.js 22. Commit the regenerated script, UI assets and third-party notices together. Tests check that the skill matches the source and works when copied outside the repository. No game media or account credentials belong in the skill.
 
 ## Documentation
 

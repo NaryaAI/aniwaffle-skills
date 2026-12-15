@@ -1,0 +1,58 @@
+export interface Take {
+  path: string
+  label: string
+  text: string
+  voiceId?: string
+}
+
+export interface Visual {
+  path: string
+  kind: 'frame' | 'background' | 'animation'
+}
+
+export interface Line {
+  id: string
+  path: string | null
+  kind: 'voice' | 'music' | 'sfx' | 'unknown'
+  role: string
+  scene: string
+  visual?: Visual
+  source: string
+  text: string
+  voiceId: string
+  takes: Take[]
+}
+
+export interface Choice {
+  id: string
+  path: string | null
+  originalSha256: string | null
+  take: string
+  takeSha256: string
+  text: string
+  voiceId?: string
+}
+
+export interface Project {
+  project: string
+  source: 'manifest' | 'scan'
+  mode: 'files' | 'packed'
+  lines: Line[]
+  choices: Choice[]
+  audioRevision: string
+  revision: string
+}
+export interface StudioState extends Project {
+  origin: string | null
+  workspace?: string
+  designSupported?: boolean
+}
+export interface Voice {
+  id: string
+  label: string
+}
+export interface DesignStatus {
+  draftId: string
+  state: 'draft' | 'cloning' | 'ready' | 'failed' | 'deleted'
+  voiceId?: string | null
+}
