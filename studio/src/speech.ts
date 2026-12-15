@@ -22,7 +22,15 @@ export async function catalog(api: StudioApi): Promise<Voice[]> {
 export async function design(api: StudioApi, action: string, input: Input) {
   if (!api.designSupported && action === 'capabilities') return { available: false, languages: [] }
   check(api.designSupported, 'Voice Design is unavailable with this CLI.')
-  if (action === 'capabilities') return api.run('voices design-capabilities', {})
+  if (action === 'capabilities') {
+    try {
+      return await api.run('voices design-capabilities', {})
+    } catch (error) {
+      if (error instanceof StudioError && (error.code === 'not_found' || error.code === 'forbidden'))
+        return { available: false, languages: [] }
+      throw error
+    }
+  }
   if (action === 'design') return api.run('voices design', { language: input.language, description: input.description })
   const draftId = str(input.draftId, 'draftId', 40)
   if (action === 'save') return api.run('voices save-design', { draftId, name: input.name })

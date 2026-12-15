@@ -5,17 +5,7 @@ import { Icon } from './Icons'
 import type { Translate } from './language'
 
 type Action = 'check' | 'login' | 'install' | 'choose'
-export function Account({
-  t,
-  logo,
-  ready,
-  close,
-}: {
-  t: Translate
-  logo: string
-  ready: () => void
-  close: () => void
-}) {
+export function Account({ t, logo, ready }: { t: Translate; logo: string; ready: () => void }) {
   const [status, setStatus] = useState<AccountStatus>()
   const [pending, setPending] = useState<Action>()
   const requestRef = useRef<AbortController | undefined>(undefined)
@@ -49,14 +39,32 @@ export function Account({
     }
   }, [])
   const mode = status?.state
+  useEffect(() => {
+    if (mode === 'workspace' || pending || !mode) return
+    const check = () => {
+      if (!document.hidden) void run('check')
+    }
+    window.addEventListener('focus', check)
+    return () => window.removeEventListener('focus', check)
+  }, [pending, mode])
   return (
     <section className="account">
       <div className="accountBrand">
         <img src={logo} alt="" />
         Aniwaffle <span>Voice Studio</span>
       </div>
-      <h2>{t(mode === 'workspace' ? 'pickWorkspace' : 'signIn')}</h2>
-      {pending ? (
+      {!pending && status && (
+        <>
+          {mode === 'workspace' && (
+            <span className="sessionLabel">
+              <Icon name="check" />
+              {t('signedIn')}
+            </span>
+          )}
+          <h2>{t(mode === 'workspace' ? 'pickWorkspace' : 'signIn')}</h2>
+        </>
+      )}
+      {pending || !status ? (
         <p role="status" className="accountPending">
           <Icon name="reload" />
           {t(pending === 'login' ? 'approveLogin' : pending === 'install' ? 'installingCli' : 'checkingLogin')}
@@ -69,17 +77,18 @@ export function Account({
               <button key={w.id} className="workspaceChoice" onClick={() => run('choose', w.id)}>
                 <span>
                   <b>{w.name}</b>
-                  <small>{w.id}</small>
+                  {status.workspaces.some((other) => other.id !== w.id && other.name === w.name) && (
+                    <small>{w.id}</small>
+                  )}
                 </span>
                 <Icon name="next" />
               </button>
             ))}
           </div>
-          <small>{status.origin}</small>
         </>
       ) : (
         <>
-          <p>{t('loginWhy')}</p>
+          <p>{t('loginAgent')}</p>
           {mode === 'missing' && <p className="installNote">{t('installNote')}</p>}
           {(mode === 'signedOut' || mode === 'invalidLogin') && (
             <button className="primary signIn" onClick={() => run('login')}>
@@ -100,18 +109,12 @@ export function Account({
           )}
         </>
       )}
-      {!pending && (
+      {!pending && status && !(status.state === 'workspace' && status.workspaces.length) && (
         <button className="link retryLogin" onClick={() => run('check')}>
           <Icon name="reload" />
           {t('checkLogin')}
         </button>
       )}
-      <div className="localChoice">
-        <button className="link continueOffline" onClick={close}>
-          {t('continueOffline')}
-        </button>
-        <small>{t('offlineFunctions')}</small>
-      </div>
     </section>
   )
 }

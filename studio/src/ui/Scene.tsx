@@ -25,7 +25,7 @@ export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
   const current = chosen ?? (line.path ? undefined : line.takes.at(-1))
   const audition = !current && !line.path ? sample : undefined
   const target = current?.path ?? line.path ?? audition?.path
-  const originalOnly = !!line.path && !line.takes.length
+
   const [playing, setPlaying] = useState('')
   const [paused, setPaused] = useState(true)
   const [waiting, setWaiting] = useState(false)
@@ -37,9 +37,21 @@ export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
     playing && playing === line.path
       ? t('original')
       : otherTake
-        ? t('takeNo') + ' ' + (line.takes.indexOf(otherTake) + 1) + ' · ' + otherTake.label
+        ? t('previewing') +
+          ' · ' +
+          t('takeNo') +
+          ' ' +
+          String(line.takes.indexOf(otherTake) + 1).padStart(2, '0') +
+          ' · ' +
+          otherTake.label
         : chosen
-          ? t('chosen') + ' · ' + chosen.label
+          ? t('chosen') +
+            ' · ' +
+            t('takeNo') +
+            ' ' +
+            String(line.takes.indexOf(chosen) + 1).padStart(2, '0') +
+            ' · ' +
+            chosen.label
           : line.path
             ? t('original')
             : current
@@ -150,7 +162,7 @@ export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
       a.removeEventListener('loadeddata', update)
       a.removeEventListener('error', update)
     }
-  }, [target, audition?.path, originalOnly])
+  }, [target, audition?.path, line.takes.length])
   useEffect(() => {
     const clip = video.current
     if (!clip) return
@@ -264,40 +276,28 @@ export function Scene({ help, lines, line, choice, sample, replay, t }: Props) {
           <Track key={audition.path} id={line.id} path={audition.path} track="b" t={t} />
         </div>
       )}
-      {originalOnly && line.path ? (
-        <div className="original sourceTransport">
-          <Track scene id={line.id} path={line.path} track="a" t={t} title={t('original')}>
-            <b>{t('original')}</b>
-          </Track>
+      {(target || visual) && (
+        <div className="sceneBar">
+          <button
+            className="scenePlay"
+            aria-label={t(active ? 'pause' : target ? 'previewScene' : 'watchScene')}
+            disabled={!playable}
+            onClick={() => play()}
+            aria-pressed={active}
+          >
+            <Icon name={active ? 'pause' : 'play'} />
+          </button>
+          <span title={label}>{bad ? t('badAudio') : label}</span>
           <button
             className="sceneReplay"
-            onClick={() => play(true)}
             disabled={!playable}
+            onClick={() => play(true)}
             title={t('replayScene')}
             aria-label={t('replayScene')}
           >
             <Icon name="reload" />
           </button>
         </div>
-      ) : (
-        (target || visual) && (
-          <div className="sceneBar">
-            <button className="scenePlay" disabled={!playable} onClick={() => play()} aria-pressed={active}>
-              <Icon name={active ? 'pause' : 'play'} />
-              {t(active ? 'pause' : target ? 'previewScene' : 'watchScene')}
-            </button>
-            <span title={label}>{bad ? t('badAudio') : label}</span>
-            <button
-              className="sceneReplay"
-              disabled={!playable}
-              onClick={() => play(true)}
-              title={t('replayScene')}
-              aria-label={t('replayScene')}
-            >
-              <Icon name="reload" />
-            </button>
-          </div>
-        )
       )}
     </div>
   )

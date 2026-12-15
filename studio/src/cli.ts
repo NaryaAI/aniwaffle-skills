@@ -13,7 +13,7 @@ const usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
-serve       Serve in the foreground. Sign in on first open. Use --offline to skip, --online to require a ready CLI.
+serve       Serve in the foreground. Sign in to open the editor. Use --online to require a ready CLI at startup.
             Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
 wait        Read a local preview request and verified choices. Optional -f timeout=30
 reply       Answer the current request with id, revision and message
@@ -28,6 +28,7 @@ renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate recordings and scenes. See sceneReview for missing cue IDs and next steps
 list        Read lines and revision. Filter with id, query, offset, limit
+language    Switch the project dub using language and revision from list
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
 round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md
 favorite    Star a role voice or a line recording with revision and enabled
@@ -94,6 +95,7 @@ export async function runCli({
     }
     check(positionals.length === 1 && studioCommands.includes(cmd), 'Unknown command. Run studio.mjs --help.')
     const session = cmd === 'start' || cmd === 'serve'
+    check(!session || !v.offline, 'Studio requires sign-in. Remove --offline to continue.')
     check(!v.playtest || session, '--playtest requires start or serve.')
     check(!v.online || session || cmd === 'generate', 'Use --online with start or serve.')
     check(!v.offline || (!v.online && cmd !== 'generate' && cmd !== 'doctor'), 'Conflicting offline options.')
@@ -115,7 +117,7 @@ export async function runCli({
       }
     }
     const config = join(env.HOME || env.USERPROFILE || homedir(), '.aniwaffle-voice-studio')
-    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin, offline: v.offline }
+    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin }
     if (cmd === 'account') {
       check(!v.offline, 'Account checks require a connection.')
       result(await new StudioAccount(options).request())

@@ -9,36 +9,61 @@ interface Options {
   line: Line
   casting: boolean
   text: string
+  locale?: string
   revision: string
   connection?: number
   workspace: string
   t: Translate
   onTake: (take: Take) => Promise<void>
   onVoice: (id: string, name: string, sample: Take, expected: string) => Promise<void>
-  close: () => void
 }
-export function Design({ casting, line, text, revision, connection, workspace, t, onTake, onVoice, close }: Options) {
+
+const baseLanguage = (locale: string) => locale.toLowerCase().split(/[-_]/)[0]!
+const languageName = (language: string) => (language === 'ja' ? '日本語' : 'English')
+
+// Keep each preview in its own language. Han characters alone cannot distinguish
+// Chinese from Japanese, so only infer Japanese from kana without a script locale.
+function previewLines(line: Line, text: string, locale?: string) {
+  const translations = Object.entries(line.translations ?? {})
+  const declared = locale || translations.find(([, value]) => value === text)?.[0]
+  const language = declared
+    ? baseLanguage(declared)
+    : /[ぁ-んァ-ン]/.test(text)
+      ? 'ja'
+      : /[a-z]/i.test(text) && !/\p{Script=Han}/u.test(text)
+        ? 'en'
+        : ''
+  const samples: Record<string, string> = {}
+  for (const [key, value] of translations) samples[baseLanguage(key)] = value.slice(0, 80)
+  if (language) samples[language] = text.slice(0, 80)
+  return { language, samples }
+}
+
+export function Design({ casting, line, text, locale, revision, connection, workspace, t, onTake, onVoice }: Options) {
   // A project refresh must not silently retarget a design that is still being saved.
-  const [reviewed] = useState({ connection, workspace })
+  const [reviewed] = useState(() => ({ connection, workspace, ...previewLines(line, text, locale) }))
   const [expected, advance] = useState(revision)
   const role = roleOf(line)
-  const [name, setName] = useState(line.role)
-  const [language, setLanguage] = useState(/[ぁ-んァ-ン一-龠]/.test(text) ? 'ja' : 'en')
-  const [sample, setSample] = useState(text.slice(0, 80))
+  const [customName, setName] = useState<string>()
+  const [language, setLanguage] = useState(reviewed.language)
+  const name = customName ?? (role && locale && language ? role + ' · ' + languageName(language) : role).slice(0, 120)
+  const [samples, setSamples] = useState(reviewed.samples)
+  const sample = samples[language] ?? ''
   const [description, setDescription] = useState('')
   const [supported, setSupported] = useState<string[]>()
   const [draft, setDraft] = useState<DesignStatus>()
   const [take, setTake] = useState<Take>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const call = <T,>(action: string, fields = {}) =>
     post<T>('design', { action, revision: expected, connection: reviewed.connection, ...fields })
   useEffect(() => {
     call<{ available: boolean; languages: string[] }>('capabilities')
       .then((data) => {
-        const languages: string[] = data.available ? data.languages.filter((l) => l === 'ja' || l === 'en') : []
+        const languages = data.available ? data.languages.filter((l) => l === 'ja' || l === 'en') : []
         setSupported(languages)
-        if (languages.length && !languages.includes(language)) setLanguage(languages[0]!)
+        if (!languages.some((l) => l === reviewed.language)) setLanguage('')
       })
       .catch((e) => setError(e.message))
   }, [])
@@ -53,13 +78,21 @@ export function Design({ casting, line, text, revision, connection, workspace, t
       setBusy(false)
     }
   }
+  const check = () => task(async () => setDraft(await call('status', { draftId: draft!.draftId })))
+  useEffect(() => {
+    if (draft?.state !== 'cloning' || busy || error) return
+    const timer = setTimeout(check, 2500)
+    return () => clearTimeout(timer)
+  }, [draft, busy, error])
+
   function reset() {
     setDraft(undefined)
     setTake(undefined)
+    setError('')
   }
   const preview = () =>
     task(async () => {
-      if (!confirm([t('cost'), reviewed.workspace, sample].join('\n'))) return
+      setConfirming(false)
       const d = draft ?? (await call<DesignStatus>('design', { description, language }))
       setDraft(d)
       const result = await post<{ take: Take; revision: string }>('generate', {
@@ -76,41 +109,53 @@ export function Design({ casting, line, text, revision, connection, workspace, t
       await onTake(result.take)
     })
   const saved = draft && draft.state !== 'draft'
+  const failed = draft?.state === 'failed' || draft?.state === 'deleted'
+  const locked = busy || saved || confirming
   return (
-    <>
-      <h2 aria-busy={busy}>
-        {t('design')} · {role || line.id}
-      </h2>
-      <small>{reviewed.workspace}</small>
-      <p>{t('designHelp')}</p>
-      {error && <p role="alert">{error}</p>}
+    <section className="voiceDesign" aria-busy={busy}>
+      <div className="row">
+        <h2>
+          {t('design')} · {role || line.id}
+        </h2>
+        <small>{reviewed.workspace}</small>
+      </div>
       {supported === undefined ? (
-        !error && t('busy')
+        !error && <p role="status">{t('busy')}</p>
       ) : !supported.length ? (
         <p>{t('noDesign')}</p>
       ) : (
         <>
+          <p>{t('designHelp')}</p>
           <div className="row">
-            <label htmlFor="description">{t('brief')}</label>
+            <label htmlFor="design-language">{t('designLanguage')}</label>
             <select
-              disabled={busy || saved}
+              id="design-language"
+              disabled={locked}
               value={language}
               onChange={(e) => {
                 reset()
                 setLanguage(e.target.value)
               }}
             >
+              {!language && (
+                <option value="" disabled>
+                  —
+                </option>
+              )}
               {supported.map((l) => (
                 <option key={l} value={l}>
-                  {l === 'ja' ? '日本語' : 'English'}
+                  {languageName(l)}
                 </option>
               ))}
             </select>
           </div>
+          {(!language || language !== reviewed.language) && <small>{t('designLanguageHint')}</small>}
+          <label htmlFor="description">{t('brief')}</label>
           <textarea
             id="description"
+            placeholder={t('designExample')}
             value={description}
-            disabled={busy || saved}
+            disabled={locked}
             maxLength={1024}
             onChange={(e) => {
               reset()
@@ -123,70 +168,95 @@ export function Design({ casting, line, text, revision, connection, workspace, t
           <textarea
             id="sample"
             value={sample}
-            disabled={busy || saved}
+            lang={language}
+            disabled={locked || !language}
             maxLength={80}
+            placeholder={t('enter')}
             onChange={(e) => {
               setTake(undefined)
-              setSample(e.target.value)
+              setSamples({ ...samples, [language]: e.target.value })
             }}
           />
-          {!saved && (
-            <button className="primary" disabled={!sample.trim() || !description.trim() || busy} onClick={preview}>
-              {busy ? t('busy') : t('preview')}
-            </button>
-          )}
           {take && draft && (
             <>
               <section className="clip b">
-                <Track key={take.path} id={line.id} path={take.path} track="b" t={t} />
+                <Track key={take.path} id={line.id} path={take.path} track="b" title={t('audition')} t={t} />
               </section>
-              <label>
-                {t('name')}
-                <input
-                  value={name}
-                  maxLength={120}
-                  disabled={busy || saved}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              {draft.state === 'draft' && (
-                <button
-                  className="primary"
-                  disabled={!name.trim() || busy}
-                  onClick={() => task(async () => setDraft(await call('save', { draftId: draft.draftId, name })))}
-                >
-                  {t('save')}
-                </button>
-              )}
-              {draft.state === 'cloning' && (
-                <button
-                  disabled={busy}
-                  onClick={() => task(async () => setDraft(await call('status', { draftId: draft.draftId })))}
-                >
-                  {t('pending')}
-                </button>
-              )}
-              {draft.state === 'ready' && draft.voiceId && (
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    task(async () => {
-                      await onVoice(draft.voiceId!, name, take, expected)
-                    })
-                  }
-                >
-                  {t(casting ? 'ready' : 'useOnce')}
-                </button>
-              )}
-              {['failed', 'deleted'].includes(draft.state) && <p role="alert">{t('failed')}</p>}
+              <label htmlFor="design-name">{t('name')}</label>
+              <input
+                id="design-name"
+                value={name}
+                maxLength={120}
+                disabled={locked}
+                onChange={(e) => setName(e.target.value)}
+              />
+              {failed && <p role="alert">{t('failed')}</p>}
             </>
           )}
         </>
       )}
-      <button disabled={busy} onClick={close}>
-        {t('close')}
-      </button>
-    </>
+      {error && <p role="alert">{error}</p>}
+      <div className="tools designActions">
+        {confirming ? (
+          <>
+            <p className="designCost" role="status">
+              <b>
+                {reviewed.workspace} · {languageName(language)} · {Array.from(sample).length} / 80
+              </b>
+              {t('cost')}
+            </p>
+            <button className="outline designCancel" onClick={() => setConfirming(false)}>
+              {t('cancel')}
+            </button>
+            <button className="primary designConfirm" onClick={preview}>
+              {t('beginRound')}
+            </button>
+          </>
+        ) : (
+          <>
+            {!!supported?.length && !saved && (
+              <button
+                className={(take ? 'outline' : 'primary') + ' designPreview'}
+                disabled={!language || !sample.trim() || !description.trim() || busy}
+                onClick={() => {
+                  setError('')
+                  setConfirming(true)
+                }}
+              >
+                {t(busy && !take ? 'busy' : take ? 'regenerate' : 'preview')}
+              </button>
+            )}
+            {take && draft?.state === 'draft' && (
+              <button
+                className="primary designSave"
+                disabled={!name.trim() || busy}
+                onClick={() => task(async () => setDraft(await call('save', { draftId: draft.draftId, name })))}
+              >
+                {t('save')}
+              </button>
+            )}
+            {draft?.state === 'cloning' && (
+              <button className="designCheck" disabled={busy} onClick={check}>
+                {t(busy ? 'designPreparing' : 'pending')}
+              </button>
+            )}
+            {take && draft?.state === 'ready' && draft.voiceId && (
+              <button
+                className="primary designAssign"
+                disabled={busy}
+                onClick={() => task(() => onVoice(draft.voiceId!, name, take, expected))}
+              >
+                {t(casting ? 'ready' : 'useOnce')}
+              </button>
+            )}
+            {failed && (
+              <button className="primary" onClick={reset}>
+                {t('design')}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   )
 }

@@ -16,9 +16,11 @@ Unified Aniwaffle Text to Speech skill covering:
 
 In the game repository, ask your coding agent **“Use $aniwaffle-voice-studio to help me dub this game.”** The agent maps dialogue and narration to speakers, original recordings and [in-game scenes](skills/aniwaffle-voice-studio/references/scenes.md), then opens the local editor. It reports any gaps. Opening Studio costs no credits and leaves the game source unchanged.
 
-1. In **Dialogue**, play the original with its scene. Edit the words or switch between translations found in the game.
-2. Click **Re-dub line** or **Add voice** for a silent line. Pick a voice and generate one take or 3–5 variations. You can also **Import audio** offline.
-3. Compare recordings, star favorites and click **Choose** to add a take to **Review**. Original audio stays available. To compare voices or set a character default for future takes, open **Character voices**.
+1. Select a **Dub language** and a line. Play the scene with the current audio and edit the dialogue beside the picture.
+2. Pick a voice and generate 1–5 takes. Review the text and usage before confirming. You can also import a recording under **Audio tracks**.
+3. Play each track against the picture. Star favorites for later or click **Choose** to hear a take in context. Open **Selected audio** to test the changes. Games with a self-contained web adapter also support **Download playable copy**.
+
+**Character voices** lets you compare voices and set a default for future takes. Each dub keeps its own script edits, voice assignments, recordings, favorites and selections.
 
 The [project guide](skills/aniwaffle-voice-studio/references/projects.md) covers Ren’Py, Yarn, JSON and localization tables, custom engines and optional playtests. The editor supports English, Japanese and Chinese, with Light, Dark and System themes.
 
@@ -35,7 +37,7 @@ STUDIO="$PWD/skills/aniwaffle-voice-studio/scripts/studio.mjs"
 node "$STUDIO" start --dir /path/to/game
 ```
 
-Studio checks Aniwaffle sign-in on open. If needed, click **Install CLI and sign in** to install the public `@aniwaffle/cli` privately, authorize in the browser and select a workspace. Voices load without restarting. Use **Continue offline** or `start --offline` for local review. No speech is generated on sign-in.
+Sign in to Aniwaffle and choose a workspace to enter Studio. Ask your coding agent to sign you in on the same machine or follow the sign-in screen. If needed, **Install CLI and sign in** installs the public `@aniwaffle/cli` privately. Signing in uses no speech credits.
 
 Voice Design requires support from both the CLI and workspace. See [SKILL.md](skills/aniwaffle-voice-studio/SKILL.md) for the manifest format, JSON commands and review workflow.
 

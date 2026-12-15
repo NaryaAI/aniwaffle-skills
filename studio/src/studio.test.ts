@@ -9,7 +9,7 @@ import { runCli } from './cli'
 import { runRound } from './rounds'
 import { generate } from './speech'
 import { serveStudio } from './server'
-import { manifest, StudioProject } from './project'
+import { manifest, sha, StudioProject } from './project'
 import { changeFiles } from './changes'
 import { groupCues, soundStatus } from './ui/library'
 import { requestAgent, loadGame } from './handoff'
@@ -40,6 +40,38 @@ async function call(argv: string[]) {
     writeErr: stderr,
   })
   return { code, ...JSON.parse((stdout.mock.calls[0] ?? stderr.mock.calls[0])![0]) }
+}
+async function mockAccount() {
+  env.PATH = dir
+  await writeFile(
+    join(dir, 'aniwaffle'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      `
+const fs=require('node:fs'),args=process.argv.slice(2),file=process.env.HOME+'/signed-in'
+function done(data){console.log(JSON.stringify({ok:true,data:{...data,token:'hidden-test-token'}}));process.exit(0)}
+function fail(code){console.error(JSON.stringify({ok:false,error:{code,message:'hidden-test-token'}}));process.exit(1)}
+fs.appendFileSync(process.env.HOME+'/calls',args[0]+'\\n')
+if(args.includes('--help'))done({usage:'OK'})
+if(args[0]==='status'){
+ if(!fs.existsSync(file))fail('unauthorized')
+ done({apiOrigin:'https://speech.example'})
+}
+if(args[0]==='login'){
+ if(process.env.MOCK_FAILURE)fail('unauthorized')
+ fs.writeFileSync(file,'ok')
+ done({})
+}
+if(args[0]==='organizations')done({organizations:[{id:'a',name:'A',details:'hidden-test-token'},{id:'b',name:'B'}]})
+if(args[0]==='voices'){
+ if(process.env.MOCK_REJECT_VOICES)fail(process.env.MOCK_REJECT_VOICES)
+ done({voices:[]})
+}
+fail('unsupported')
+`,
+    { mode: 0o700 },
+  )
 }
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'voice studio '))
@@ -116,7 +148,10 @@ describe('agent commands', () => {
   })
   it('starts detached, serves only local session assets, follows atomic edits, and releases the listener', async () => {
     await store.init(fixture)
-    const { url, sceneReview } = await cli('start', '--offline', '--no-open')
+    await mockAccount()
+    await writeFile(join(dir, 'signed-in'), 'ok')
+    const open = () => cli('start', '--online', '--org', 'a', '--no-open')
+    const { url, sceneReview } = await open()
     try {
       expect(sceneReview).toMatchObject({ status: 'incomplete', missingIds: ['hi', 'bye'] })
       const { origin, hash } = new URL(url)
@@ -124,12 +159,17 @@ describe('agent commands', () => {
       const headers = { authorization: 'Bearer ' + hash.slice(1) }
       await writeFile(join(dir, 'train.webm'), 'movie')
       await store.edit((await store.load()).revision, [{ id: 'hi', visual: { kind: 'animation', path: 'train.webm' } }])
-      expect(await cli('start', '--offline', '--no-open')).toMatchObject({
+      expect(await open()).toMatchObject({
         url,
         reused: true,
         sceneReview: { linked: 1, moving: 1, missingIds: ['bye'] },
       })
-      expect(await cli('status')).toMatchObject({ running: true, origin: null })
+      expect(await cli('status')).toMatchObject({
+        running: true,
+        requiresLogin: true,
+        origin: 'https://speech.example',
+        workspace: 'a',
+      })
       expect((await fetch(origin + '/api/state')).status).toBe(401)
       expect(
         (await fetch(origin + '/api/state', { headers: { ...headers, origin: 'https://other.example' } })).status,
@@ -162,12 +202,12 @@ describe('agent commands', () => {
       reviewed.takeSha256 = await audioHash('&take=take.wav')
       expect((await post((await read()).revision)).status).toBe(200)
       expect((await read()).choices[0].id).toBe('hi')
-      const offline = await fetch(origin + '/api/voices', {
+      const voices = await fetch(origin + '/api/voices', {
         headers: { ...headers, origin, 'Content-Type': 'application/json' },
         method: 'POST',
         body: JSON.stringify({ revision: (await read()).revision }),
       })
-      expect(offline.status).toBe(403)
+      expect(await voices.json()).toEqual([])
     } finally {
       expect(await cli('stop')).toEqual({ stopped: true })
     }
@@ -630,7 +670,7 @@ describe('Aniwaffle Voice Studio appearance', () => {
     env.HOME = home
     const before = await store.load()
     const page = async () => {
-      const { url } = await cli('start', '--offline', '--no-open')
+      const { url } = await cli('start', '--no-open')
       const { origin, hash } = new URL(url)
       const html = () => fetch(origin).then((r) => r.text())
       const change = (theme: unknown, authorized = true, source = origin) =>
@@ -648,11 +688,11 @@ describe('Aniwaffle Voice Studio appearance', () => {
     try {
       const { html, change } = await page()
       expect(await html()).toContain('<title>Aniwaffle Voice Studio</title>')
-      expect(await html()).toContain('data-theme="system"')
+      expect(await html()).toContain('data-theme="dark"')
       expect((await change('dark', false)).status).toBe(401)
       expect((await change('dark', true, 'https://example.org')).status).toBe(403)
       for (const invalid of ['<script>', 'Dark', {}, true, undefined]) expect((await change(invalid)).status).toBe(400)
-      expect(await html()).toContain('data-theme="system"')
+      expect(await html()).toContain('data-theme="dark"')
       expect((await change('dark')).status).toBe(200)
       expect((await stat(join(home, '.aniwaffle-voice-studio/theme'))).mode & 0o777).toBe(0o600)
       await cli('stop')
@@ -663,7 +703,7 @@ describe('Aniwaffle Voice Studio appearance', () => {
         expect(await next.html()).toContain('data-theme="' + theme + '"')
       }
       await writeFile(join(home, '.aniwaffle-voice-studio/theme'), 'invalid local data')
-      expect(await next.html()).toContain('data-theme="system"')
+      expect(await next.html()).toContain('data-theme="dark"')
       expect((await store.load()).revision).toBe(before.revision)
       expect(await store.read(manifest)).toBeNull()
     } finally {
@@ -871,6 +911,19 @@ describe('isolated preview and local agent requests', () => {
           { id, type: 'audio/wav', audio: Buffer.from('sound of take.wav').toString('base64') },
         ])
         expect((await fetch(origin + url)).status).toBe(401)
+        const download = await fetch(origin + '/api/export-game', {
+          headers,
+          method: 'POST',
+          body: JSON.stringify({ revision }),
+        })
+        expect(download.headers.get('Content-Disposition')).toContain('attachment')
+        const copy = await download.text()
+        expect(copy).toContain('sandbox="allow-scripts allow-pointer-lock"')
+        expect(copy).toContain('connect-src')
+        expect(copy).not.toContain('<script>')
+        expect(copy).not.toContain('take.wav')
+        expect(copy).not.toContain(hash)
+        expect(copy).toContain(Buffer.from('sound of take.wav').toString('base64'))
         await writeFile(join(dir, 'take.wav'), 'unexpected')
         expect((await launch()).status).toBe(400)
         expect(await readFile(join(dir, 'hi.wav'), 'utf8')).toBe('sound of hi.wav')
@@ -958,7 +1011,7 @@ describe('casting and audition workflow', () => {
       { mode: 'takes', voice: { id: 'local:read' } },
       { mode: 'takes', voice: { id: '' } },
       { mode: 'takes', count: 6 },
-      { mode: 'takes', count: 2 },
+      { mode: 'takes', count: 0 },
       { mode: 'takes', voice: voices[0], count: 1 },
       { mode: 'takes', voice: voices[0], count: null },
       { mode: 'takes', count: 3.1 },
@@ -1361,34 +1414,6 @@ describe('before billing for a take', () => {
 })
 
 describe('sign-in on the local machine', () => {
-  async function mockAccount() {
-    env.PATH = dir
-    await writeFile(
-      join(dir, 'aniwaffle'),
-      '#!' +
-        process.execPath +
-        '\n' +
-        `
-const fs=require('node:fs'),args=process.argv.slice(2),file=process.env.HOME+'/signed-in'
-function done(data){console.log(JSON.stringify({ok:true,data:{...data,token:'hidden-test-token'}}));process.exit(0)}
-function fail(code){console.error(JSON.stringify({ok:false,error:{code,message:'hidden-test-token'}}));process.exit(1)}
-fs.appendFileSync(process.env.HOME+'/calls',args[0]+'\\n')
-if(args.includes('--help'))done({usage:'OK'})
-if(args[0]==='status'){
- if(!fs.existsSync(file))fail('unauthorized')
- done({apiOrigin:'https://speech.example'})
-}
-if(args[0]==='login'){
- if(process.env.MOCK_FAILURE)fail('unauthorized')
- fs.writeFileSync(file,'ok')
- done({})
-}
-if(args[0]==='organizations')done({organizations:[{id:'a',name:'A',details:'hidden-test-token'},{id:'b',name:'B'}]})
-fail('unsupported')
-`,
-      { mode: 0o700 },
-    )
-  }
   async function start(...args: string[]) {
     const { url, pid } = await cli('start', '--no-open', ...args)
     const { origin, hash } = new URL(url)
@@ -1408,13 +1433,18 @@ fail('unsupported')
     }
   }
   it('checks first, signs in only on request and activates the chosen workspace in-place', async () => {
+    const { revision } = await store.init(fixture)
     expect(await cli('account')).toEqual({ state: 'missing' })
     await mockAccount()
     expect(await cli('account')).toEqual({ state: 'signedOut' })
     const { pid, post, get, send } = await start()
     try {
       const state = await (await get('state')).json()
-      expect(state).toMatchObject({ connection: 0, promptLogin: true, origin: null })
+      expect(state).toEqual({ connection: 0, promptLogin: true, origin: null })
+      for (const route of ['handoff', 'portrait', 'visual', 'audio?id=hi']) expect((await get(route)).status).toBe(403)
+      for (const route of ['script', 'select', 'stop-round', 'voices', 'round', 'generate', 'design', 'playtest'])
+        expect((await send(route, { revision, id: 'hi', text: 'Blocked' })).status).toBe(403)
+      expect((await store.load()).revision).toBe(revision)
       expect((await post('install', undefined, { authorization: '' })).status).toBe(401)
       expect((await post('login', undefined, { origin: 'https://foreign.example' })).status).toBe(403)
       expect(await (await post('check')).json()).toEqual({ state: 'signedOut' })
@@ -1427,6 +1457,7 @@ fail('unsupported')
           { id: 'b', name: 'B' },
         ],
       })
+      expect(await (await get('state?revision=' + revision + '&connection=0')).json()).toEqual(state)
       expect(await (await post('choose', 'other')).json()).toEqual({ state: 'error' })
       expect(await (await post('choose', 'b')).json()).toEqual({
         state: 'ready',
@@ -1434,17 +1465,21 @@ fail('unsupported')
         origin: 'https://speech.example',
       })
       expect(await cli('status')).toMatchObject({ pid, workspace: 'b', promptLogin: false })
-      const stale = { connection: state.connection, revision: state.revision, confirm: true }
+      const stale = { connection: state.connection, revision, confirm: true }
       expect((await send('round', { ...stale, mode: 'takes', requestId: 'request' })).status).toBe(409)
       expect((await send('generate', stale)).status).toBe(409)
       expect((await send('generate', { ...stale, batchRole: 'Mio' })).status).toBe(409)
       expect((await send('design', { ...stale, action: 'design' })).status).toBe(409)
-      expect(await (await get('state?revision=' + state.revision + '&connection=0')).json()).toMatchObject({
+      const ready = await (await get('state?revision=' + revision + '&connection=0')).json()
+      expect(ready).toMatchObject({
+        revision,
         connection: 1,
         promptLogin: false,
         workspace: 'b',
+        workspaceName: 'B',
       })
-      expect((await get('state?revision=' + state.revision + '&connection=1')).status).toBe(204)
+      expect(JSON.stringify(ready)).not.toContain('hidden-test-token')
+      expect((await get('state?revision=' + revision + '&connection=1')).status).toBe(204)
       expect(await cli('account', '--org', 'a')).toEqual({
         state: 'ready',
         workspace: 'a',
@@ -1455,15 +1490,52 @@ fail('unsupported')
       await cli('stop')
     }
   }, 15000)
-  it('skips checks for offline review and never relays a failed login response', async () => {
+  it('rejects offline editor sessions and refuses to reopen an ungated server', async () => {
+    for (const command of ['start', 'serve'])
+      expect(await call([command, '--offline', '--no-open'])).toMatchObject({ code: 2 })
+    const server = await serveStudio(store)
+    try {
+      const config = join(dir, '.aniwaffle-voice-studio')
+      await mkdir(config)
+      await writeFile(join(config, sha(store.root) + '.session'), server.url)
+      expect(await call(['start', '--no-open'])).toMatchObject({
+        error: { message: expect.stringContaining('previous version') },
+      })
+    } finally {
+      await server.close()
+    }
+  })
+  it('never relays a failed login response or opens a project after failure', async () => {
     await mockAccount()
     env.MOCK_FAILURE = '1'
-    const { get, post } = await start('--offline')
+    const { get, post } = await start()
     try {
-      expect(await (await get('state')).json()).toMatchObject({ promptLogin: false, origin: null })
       await expect(stat(join(dir, 'calls'))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await (await post('login')).json()).toEqual({ state: 'error' })
+      expect(await (await get('state')).json()).toEqual({ promptLogin: true, origin: null, connection: 0 })
       expect((await cli('status')).origin).toBeNull()
+    } finally {
+      await cli('stop')
+    }
+  })
+  it.each(['unauthorized', 'invalid_login', 'not_logged_in'])('locks the editor again after %s', async (code) => {
+    await mockAccount()
+    await writeFile(join(dir, 'signed-in'), 'ok')
+    env.MOCK_REJECT_VOICES = code
+    const { get, send } = await start('--online', '--org', 'b')
+    try {
+      const { revision } = await (await get('state')).json()
+      expect(revision).toBeTruthy()
+      const denied = await send('voices', {})
+      expect(denied.ok).toBe(false)
+      expect(await denied.text()).not.toContain('hidden-test-token')
+      expect(await (await get('state?revision=' + revision + '&connection=0')).json()).toEqual({
+        promptLogin: true,
+        origin: null,
+        connection: 1,
+      })
+      expect((await get('audio?id=hi')).status).toBe(403)
+      expect((await send('script', { revision, id: 'hi', text: 'Blocked' })).status).toBe(403)
     } finally {
       await cli('stop')
     }

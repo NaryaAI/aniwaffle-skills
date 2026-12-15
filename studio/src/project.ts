@@ -9,7 +9,13 @@ import type { CastMember, Choice, Line, Project, Take, Visual, Voice, Round } fr
 export const manifest = '.aniwaffle/manifest.json'
 export const history = '.aniwaffle/last-apply.json'
 export const selection = '.aniwaffle/selection.json'
-const recordings = '.aniwaffle/takes/index.json'
+// The source keeps legacy indexes. Every other dub has its own history,
+// including previous approvals, even when two translations have identical text.
+export function indexes(project: Pick<Project, 'language' | 'sourceLanguage'>) {
+  const locale = project.language
+  const dir = locale && locale !== project.sourceLanguage ? '.aniwaffle/dubs/' + sha(locale).slice(0, 24) : '.aniwaffle'
+  return { recordings: dir + '/takes/index.json', selection: dir + '/selection.json' }
+}
 const skip = new Set(['node_modules', 'vendor', 'Library', 'Temp', 'coverage', 'target', '__pycache__'])
 const mime: Record<string, string> = {
   '.aac': 'audio/aac',
@@ -141,6 +147,56 @@ function parseTranslations(raw: unknown) {
       return [locale, str(value, 'translation', 5000)]
     }),
   )
+}
+
+type Raw = Record<string, unknown>
+function languageInfo(data: Raw | null, lines: Line[]) {
+  if (!data) return {}
+  const dialogue = lines.filter((l) => l.kind === 'voice')
+  const available = new Set(dialogue.flatMap((l) => Object.keys(l.translations ?? {})))
+  const originals = dialogue.filter((l) => l.translations && (l.originalText ?? l.text))
+  const matches = [...available].filter(
+    (code) => originals.length && originals.every((l) => l.translations?.[code] === (l.originalText ?? l.text)),
+  )
+  const sourceLanguage =
+    data.sourceLanguage === undefined
+      ? matches.length === 1
+        ? matches[0]!
+        : ''
+      : str(data.sourceLanguage, 'sourceLanguage', 64, true)
+  const language = data.language === undefined ? sourceLanguage : str(data.language, 'language', 64, true)
+  const languages = [
+    ...new Set([sourceLanguage, ...available, ...Object.keys(record(data.dubs ?? {})), 'en', 'ja', 'zh']),
+  ]
+  check(
+    languages.length <= 68 &&
+      languages.every((code) => code === '' || /^[a-zA-Z]{2,8}([-_][a-zA-Z0-9]{1,8})*$/.test(code)) &&
+      languages.includes(language),
+    'Invalid dubbing language.',
+  )
+  return { language, sourceLanguage, languages }
+}
+
+// A translated edition overrides only performance data. Cue IDs, timing,
+// portraits, original media and source scripts stay shared with the game.
+function edition(data: Raw, create = true) {
+  if (!data.language || data.language === data.sourceLanguage) return data
+  if (!create && !data.dubs) return {}
+  const dubs = record((data.dubs ??= {}))
+  const key = str(data.language, 'language', 64)
+  if (!Object.hasOwn(dubs, key)) {
+    if (!create) return {}
+    dubs[key] = {}
+  }
+  return record(dubs[key])
+}
+function localizedLine(data: Raw, row: Raw, language: string) {
+  const versions = record((row.dubs ??= {}))
+  if (!Object.hasOwn(versions, language)) versions[language] = {}
+  const version = record(versions[language])
+  // Remember even a previously empty edition once the user edits it.
+  edition(data)
+  return version
 }
 
 // Report a project that still needs scene work even when every audio file exists.
@@ -373,7 +429,8 @@ export class StudioProject {
         current.lines.some((l) => roleOf(l) === role),
         'Unknown voice role.',
       )
-      const members = list(data.cast ?? [], 'cast').map(record)
+      const dub = edition(data)
+      const members = list(dub.cast ?? [], 'cast').map(record)
       const index = members.findIndex((m) => parseMember(m).role === role)
       const prior = current.cast.find((m) => m.role === role)
       const member: Record<string, unknown> = { ...members[index], role, voiceId, label }
@@ -385,7 +442,7 @@ export class StudioProject {
       }
       if (index === -1) members.push(member)
       else members[index] = member
-      data.cast = members
+      dub.cast = members
       // Once a design has a workspace ID, link its audition to that ID without
       // changing the draft recording or making it a selected performance.
       if (input.preview !== undefined) {
@@ -396,11 +453,12 @@ export class StudioProject {
         const row = list(data.lines, 'lines')
           .map(record)
           .find((r) => r.id === line.id)!
-        const auditions = list(row.auditions ?? [], 'auditions').map(record)
+        const target = dub === data ? row : localizedLine(data, row, current.language!)
+        const auditions = list(target.auditions ?? [], 'auditions').map(record)
         const existing = auditions.find((a) => a.path === sample.path)
         if (existing) Object.assign(existing, { voiceId, label })
         else auditions.push({ ...sample, voiceId, label })
-        row.auditions = auditions
+        target.auditions = auditions
       }
       const next = await this.load(data)
       assertRevision(await this.load(), current.revision)
@@ -413,7 +471,8 @@ export class StudioProject {
       const current = await this.read(manifest)
       const data = current ?? (allowScan ? await this.inventory() : null)
       check(data, 'Create a manifest with init first.')
-      assertRevision(await this.load(current ?? undefined), expected)
+      const active = await this.load(current ?? undefined)
+      assertRevision(active, expected)
       const rows = new Map(
         list(data.lines, 'lines')
           .map(record)
@@ -423,10 +482,14 @@ export class StudioProject {
       for (const item of list(changes, 'changes', 500)) {
         const change = record(item)
         const id = str(change.id, 'id', 1024)
-        const row = rows.get(id)
-        check(row && !edited.has(id), 'Unknown or duplicate line id: ' + id)
+        const shared = rows.get(id)
+        check(shared && !edited.has(id), 'Unknown or duplicate line id: ' + id)
         edited.add(id)
-        const { take, ...fields } = change
+        const { take, text, voiceId, ...fields } = change
+        const row =
+          active.language && active.language !== active.sourceLanguage
+            ? localizedLine(data, shared, active.language)
+            : shared
         check(
           Object.keys(fields).every((key) =>
             ['id', 'role', 'scene', 'visual', 'text', 'kind', 'source', 'voiceId', 'translations'].includes(key),
@@ -434,13 +497,24 @@ export class StudioProject {
           'Unexpected line field.',
         )
         // Freeze a pre-existing take's transcript before changing the cue text.
-        if (fields.text !== undefined && fields.text !== row.text) {
-          row.originalText ??= row.text ?? ''
+        const currentText =
+          row.text ?? (row !== shared ? parseTranslations(shared.translations)?.[active.language!] : undefined) ?? ''
+        if (text !== undefined && text !== currentText) {
+          row.originalText ??= currentText
           for (const key of ['takes', 'auditions'])
-            if (row[key]) row[key] = list(row[key], key).map((t) => ({ text: row.text ?? '', ...record(t) }))
+            if (row[key]) row[key] = list(row[key], key).map((t) => ({ text: currentText, ...record(t) }))
         }
-        Object.assign(row, fields)
-        if (take !== undefined) row.takes = [...list(row.takes ?? [], 'takes'), take]
+        Object.assign(shared, fields)
+        if (text !== undefined) row.text = text
+        if (voiceId !== undefined) row.voiceId = voiceId
+        if (take !== undefined) {
+          const transcript =
+            text ??
+            (row === shared
+              ? currentText
+              : (row.text ?? parseTranslations(shared.translations)?.[active.language!] ?? ''))
+          row.takes = [...list(row.takes ?? [], 'takes'), { text: transcript, ...record(take) }]
+        }
       }
       check(edited.size, 'Provide at least one change.')
       const result = await this.validate(await this.load(data))
@@ -449,7 +523,49 @@ export class StudioProject {
       return { ...result, edited: [...edited] }
     })
   }
-  async signature() {
+  async setLanguage(expected: unknown, locale: unknown) {
+    return this.mutate(async () => {
+      const data = await this.read(manifest)
+      check(data, 'Map dialogue before switching language.')
+      const current = await this.load(data)
+      assertRevision(current, expected)
+      check(typeof locale === 'string' && current.languages?.includes(locale), 'Unknown dubbing language.')
+      data.sourceLanguage = current.sourceLanguage
+      data.language = locale
+      edition(data)
+      const next = await this.load(data)
+      await this.write(manifest, data)
+      return { language: locale, revision: next.revision }
+    })
+  }
+  // Applying or restoring an original affects every dub. Read only recording
+  // references from the other languages, without switching the active project.
+  async inactiveRecordingPaths(project: Project) {
+    const paths = new Set<string>()
+    const collect = (entries: unknown) => {
+      for (const take of list(entries ?? [], 'recordings')) paths.add(audioPath(record(take).path))
+    }
+    const data = await this.read(manifest)
+    for (const raw of list(data?.lines ?? [], 'lines')) {
+      const line = record(raw)
+      const versions = Object.entries(record(line.dubs ?? {}))
+      versions.push([project.sourceLanguage ?? '', line])
+      for (const [language, version] of versions) {
+        if (language === project.language) continue
+        const performance = record(version)
+        collect(performance.takes)
+        collect(performance.auditions)
+      }
+    }
+    for (const language of project.languages ?? []) {
+      if (language === project.language) continue
+      const { recordings } = indexes({ language, sourceLanguage: project.sourceLanguage })
+      collect((await this.read(recordings))?.takes)
+    }
+    return paths
+  }
+  async signature(project: Project) {
+    const { recordings, selection } = indexes(project)
     return Promise.all(
       [manifest, recordings, selection, history].map(async (path) => {
         try {
@@ -468,7 +584,32 @@ export class StudioProject {
     const mode = data?.mode ?? 'files'
     check(mode === 'files' || mode === 'packed', 'Expected mode files or packed.')
     const lines = list(data ? data.lines : (await this.inventory()).lines, 'lines').map(parseLine)
-    const cast = list(data?.cast ?? [], 'cast').map(parseMember)
+    let cast = list(data?.cast ?? [], 'cast').map(parseMember)
+    const info = languageInfo(data, lines)
+    const { language, sourceLanguage } = info
+    const { recordings, selection } = indexes(info)
+    if (data && language && language !== sourceLanguage) {
+      const members = list(edition(data, false).cast ?? [], 'cast').map(parseMember)
+      const assigned = new Map(members.map((m) => [m.role, m]))
+      check(assigned.size === members.length, 'Duplicate localized role.')
+      cast = cast.map(({ role, portrait }) => ({ ...assigned.get(role), role, portrait }))
+      const existing = new Set(cast.map((m) => m.role))
+      cast.push(...members.filter((m) => !existing.has(m.role)))
+      const rows = list(data.lines, 'lines').map(record)
+      for (const [i, line] of lines.entries()) {
+        if (line.kind !== 'voice') continue
+        const versions = record(rows[i]!.dubs ?? {})
+        const localized = Object.hasOwn(versions, language) ? record(versions[language]) : {}
+        line.text = str(localized.text ?? line.translations?.[language], 'text', 5000, true)
+        line.originalText =
+          localized.originalText === undefined ? undefined : str(localized.originalText, 'originalText', 5000, true)
+        line.voiceId = str(localized.voiceId, 'voiceId', 256, true)
+        line.takes = list(localized.takes ?? [], 'takes', 200).map((t) => parseTake(t, line.text))
+        line.auditions = list(localized.auditions ?? [], 'auditions', 200).map((t) => parseTake(t, line.text))
+        for (const rows of [line.takes, line.auditions])
+          check(new Set([line.path, ...rows.map((t) => t.path)]).size === rows.length + 1, 'Duplicate localized audio.')
+      }
+    }
     check(new Set(cast.map((m) => m.role)).size === cast.length, 'Duplicate cast role.')
     const keys = new Map(lines.map((l) => [l.id, l]))
     check(keys.size === lines.length, 'Every line needs a unique id.')
@@ -491,7 +632,7 @@ export class StudioProject {
       check(
         typeof r.requested === 'number' &&
           Number.isInteger(r.requested) &&
-          r.requested >= 3 &&
+          r.requested >= (r.mode === 'voices' ? 3 : 2) &&
           r.requested <= 5 &&
           paths.length <= r.requested,
         'Invalid round size.',
@@ -512,6 +653,7 @@ export class StudioProject {
     const source = data ? 'manifest' : 'scan'
     const audioRevision = revision(await this.read(history))
     return {
+      ...info,
       project,
       source,
       mode,
@@ -519,7 +661,7 @@ export class StudioProject {
       lines,
       choices,
       audioRevision,
-      revision: revision({ project, source, mode, cast, lines, choices, audioRevision }),
+      revision: revision({ ...info, project, source, mode, cast, lines, choices, audioRevision }),
     }
   }
   async validate(full: Project) {
@@ -568,13 +710,22 @@ export class StudioProject {
   // Keep review metadata separate from the list of approved replacements.
   // Assignments and their prior values commit together under the same file lock.
   private async writeReview(state: Project, line: Line, choices: Choice[], favorites: string[], used: string[]) {
+    const { selection } = indexes(state)
     const old = await this.read(selection)
     const marks = list(old?.marks ?? [], 'recording marks').filter(
       (m) => record(m).id !== line.id || record(m).original !== line.path,
     )
     marks.push({ id: line.id, original: line.path, favorites, used })
     list(marks, 'recording marks')
-    await this.write(selection, { ...old, version: 1, project: state.project, mode: state.mode, lines: choices, marks })
+    await this.write(selection, {
+      ...old,
+      version: 1,
+      language: state.language,
+      project: state.project,
+      mode: state.mode,
+      lines: choices,
+      marks,
+    })
   }
 
   async favorite(input: Record<string, unknown>) {
@@ -593,11 +744,12 @@ export class StudioProject {
         const old = full.cast.find((m) => m.role === role)
         const favorites = (old?.favorites ?? []).filter((v) => v.id !== voice.id)
         if (enabled) favorites.unshift(voice)
-        const cast = list(data.cast ?? [], 'cast').map(record)
+        const dub = edition(data)
+        const cast = list(dub.cast ?? [], 'cast').map(record)
         const member = cast.find((m) => parseMember(m).role === role)
         if (member) member.favorites = favorites
         else cast.push({ role, favorites })
-        data.cast = cast
+        dub.cast = cast
         await this.load(data)
         await this.write(manifest, data)
       } else {
@@ -674,7 +826,7 @@ export class StudioProject {
     return { revision, take }
   }
 
-  private async nextRecordings(line: Line, take?: Take, audition = false, round?: Round) {
+  private async nextRecordings(recordings: string, line: Line, take?: Take, audition = false, round?: Round) {
     const previous = await this.read(recordings)
     const takes = list(previous?.takes ?? [], 'generated takes', take ? 9999 : 10000)
     if (take) takes.push({ id: line.id, original: line.path, ...take, ...(audition ? { audition: true } : {}) })
@@ -691,8 +843,10 @@ export class StudioProject {
   }
   async saveRound(line: Line, round: Round, expected: string) {
     return this.mutate(async () => {
-      assertRevision(await this.load(), expected)
-      await this.write(recordings, await this.nextRecordings(line, undefined, false, round))
+      const state = await this.load()
+      assertRevision(state, expected)
+      const { recordings } = indexes(state)
+      await this.write(recordings, await this.nextRecordings(recordings, line, undefined, false, round))
       return (await this.load()).revision
     })
   }
@@ -707,15 +861,18 @@ export class StudioProject {
     round?: Round,
   ) {
     return this.exclusive('.aniwaffle/generation.lock', async () => {
-      encodeProjectFile(await this.nextRecordings(line, take, audition, round))
-      assertRevision(await this.load(), expected)
+      const state = await this.load()
+      assertRevision(state, expected)
+      encodeProjectFile(await this.nextRecordings(indexes(state).recordings, line, take, audition, round))
       return work()
     })
   }
   async saveTake(line: Line, take: Take, expected?: string, audition = false, round?: Round) {
     return this.mutate(async () => {
-      if (expected !== undefined) assertRevision(await this.load(), expected)
-      await this.write(recordings, await this.nextRecordings(line, take, audition, round))
+      const state = await this.load()
+      if (expected !== undefined) assertRevision(state, expected)
+      const { recordings } = indexes(state)
+      await this.write(recordings, await this.nextRecordings(recordings, line, take, audition, round))
       return (await this.load()).revision
     })
   }

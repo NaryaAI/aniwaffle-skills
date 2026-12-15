@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
 import { stat, writeFile } from 'node:fs/promises'
 import type { Project } from './types'
-import { check, history, selection, list, record, revision, sha, str, type StudioProject } from './project'
+import { check, history, indexes, list, record, revision, sha, str, type StudioProject } from './project'
 
 interface Change {
   path: string
@@ -22,9 +22,10 @@ function target(path: string) {
 
 // Treat spelling variants conservatively on case-insensitive macOS volumes.
 const mediaKey = (path: string) => path.normalize('NFC').toLowerCase()
-function referenceGuard(project: Project) {
+async function referenceGuard(store: StudioProject, project: Project) {
   const originals = new Map<string, number>()
   const linked = new Set<string>()
+  for (const path of await store.inactiveRecordingPaths(project)) linked.add(mediaKey(path))
   for (const line of project.lines) {
     if (line.path) {
       const key = mediaKey(line.path)
@@ -42,8 +43,7 @@ function referenceGuard(project: Project) {
   }
 }
 
-function plan(full: Project) {
-  const guard = referenceGuard(full)
+async function plan(store: StudioProject, full: Project) {
   const project = dialogueOnly(full)
   const byId = new Map(project.lines.map((l) => [l.id, l]))
   check(project.choices.length, 'Choose at least one take first.')
@@ -51,6 +51,7 @@ function plan(full: Project) {
     project.mode === 'files',
     'Packed project. Ask the current coding agent to apply verified dialogue choices with the project adapter.',
   )
+  const guard = await referenceGuard(store, full)
   return project.choices.map((choice) => {
     check(
       choice.path && choice.originalSha256,
@@ -80,7 +81,7 @@ function plan(full: Project) {
 }
 
 async function restorePlan(store: StudioProject, project: Project): Promise<Change[]> {
-  const guard = referenceGuard(project)
+  const guard = await referenceGuard(store, project)
   const previous = await store.read(history)
   check(previous && previous.state !== 'undone', 'No pending backup to restore.')
   const run = str(previous.run, 'backup id', 36)
@@ -114,7 +115,7 @@ async function verify(store: StudioProject, change: Change) {
 
 // Old Studio versions only recorded the current choice. When applying one
 // of those choices, keep it in history before clearing the approval.
-async function afterApply(store: StudioProject, files: Change[]) {
+async function afterApply(store: StudioProject, files: Change[], selection: string) {
   const saved = await store.read(selection)
   if (!saved) return
   const marks = list(saved.marks ?? [], 'recording marks').map(record)
@@ -146,13 +147,14 @@ async function afterApply(store: StudioProject, files: Change[]) {
 // and bytes reviewed in the terminal, independently of browser state.
 export async function changeFiles(store: StudioProject, undo: boolean, confirm?: unknown) {
   const project = await store.load()
-  const files = undo ? await restorePlan(store, project) : plan(project)
+  const files = undo ? await restorePlan(store, project) : await plan(store, project)
   const action = undo ? 'undo' : 'apply'
   const fingerprint = revision({ action, files, revision: project.revision })
   for (const file of files) await verify(store, file)
   if (confirm === undefined) return { action, files, confirm: fingerprint, preview: true }
   check(confirm === fingerprint, 'Plan changed. Preview it again.')
-  const remaining = undo ? undefined : await afterApply(store, files)
+  const { selection } = indexes(project)
+  const remaining = undo ? undefined : await afterApply(store, files, selection)
   const run = randomUUID()
   const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }))
   if (!undo) {

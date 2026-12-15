@@ -86,8 +86,11 @@ function speeds(count, vary) {
 // src/project.ts
 var manifest = ".aniwaffle/manifest.json";
 var history = ".aniwaffle/last-apply.json";
-var selection = ".aniwaffle/selection.json";
-var recordings = ".aniwaffle/takes/index.json";
+function indexes(project) {
+  const locale = project.language;
+  const dir = locale && locale !== project.sourceLanguage ? ".aniwaffle/dubs/" + sha(locale).slice(0, 24) : ".aniwaffle";
+  return { recordings: dir + "/takes/index.json", selection: dir + "/selection.json" };
+}
 var skip = /* @__PURE__ */ new Set(["node_modules", "vendor", "Library", "Temp", "coverage", "target", "__pycache__"]);
 var mime = {
   ".aac": "audio/aac",
@@ -212,6 +215,43 @@ function parseTranslations(raw) {
       return [locale, str(value, "translation", 5e3)];
     })
   );
+}
+function languageInfo(data, lines) {
+  if (!data) return {};
+  const dialogue = lines.filter((l) => l.kind === "voice");
+  const available = new Set(dialogue.flatMap((l) => Object.keys(l.translations ?? {})));
+  const originals = dialogue.filter((l) => l.translations && (l.originalText ?? l.text));
+  const matches2 = [...available].filter(
+    (code) => originals.length && originals.every((l) => l.translations?.[code] === (l.originalText ?? l.text))
+  );
+  const sourceLanguage = data.sourceLanguage === void 0 ? matches2.length === 1 ? matches2[0] : "" : str(data.sourceLanguage, "sourceLanguage", 64, true);
+  const language = data.language === void 0 ? sourceLanguage : str(data.language, "language", 64, true);
+  const languages = [
+    .../* @__PURE__ */ new Set([sourceLanguage, ...available, ...Object.keys(record(data.dubs ?? {})), "en", "ja", "zh"])
+  ];
+  check(
+    languages.length <= 68 && languages.every((code) => code === "" || /^[a-zA-Z]{2,8}([-_][a-zA-Z0-9]{1,8})*$/.test(code)) && languages.includes(language),
+    "Invalid dubbing language."
+  );
+  return { language, sourceLanguage, languages };
+}
+function edition(data, create = true) {
+  if (!data.language || data.language === data.sourceLanguage) return data;
+  if (!create && !data.dubs) return {};
+  const dubs = record(data.dubs ??= {});
+  const key = str(data.language, "language", 64);
+  if (!Object.hasOwn(dubs, key)) {
+    if (!create) return {};
+    dubs[key] = {};
+  }
+  return record(dubs[key]);
+}
+function localizedLine(data, row, language) {
+  const versions = record(row.dubs ??= {});
+  if (!Object.hasOwn(versions, language)) versions[language] = {};
+  const version = record(versions[language]);
+  edition(data);
+  return version;
 }
 function sceneReview(state) {
   const lines = state.lines.filter((l) => l.kind === "voice");
@@ -432,7 +472,8 @@ var StudioProject = class _StudioProject {
         current.lines.some((l) => roleOf(l) === role),
         "Unknown voice role."
       );
-      const members = list(data.cast ?? [], "cast").map(record);
+      const dub = edition(data);
+      const members = list(dub.cast ?? [], "cast").map(record);
       const index = members.findIndex((m) => parseMember(m).role === role);
       const prior = current.cast.find((m) => m.role === role);
       const member = { ...members[index], role, voiceId, label };
@@ -444,18 +485,19 @@ var StudioProject = class _StudioProject {
       }
       if (index === -1) members.push(member);
       else members[index] = member;
-      data.cast = members;
+      dub.cast = members;
       if (input.preview !== void 0) {
         const preview = record(input.preview);
         const line = current.lines.find((l) => l.id === preview.id && roleOf(l) === role);
         const sample = line?.auditions.find((t) => t.path === preview.path && !t.voiceId);
         check(line && sample && voiceId, "Unknown design preview.");
         const row = list(data.lines, "lines").map(record).find((r) => r.id === line.id);
-        const auditions = list(row.auditions ?? [], "auditions").map(record);
+        const target2 = dub === data ? row : localizedLine(data, row, current.language);
+        const auditions = list(target2.auditions ?? [], "auditions").map(record);
         const existing = auditions.find((a) => a.path === sample.path);
         if (existing) Object.assign(existing, { voiceId, label });
         else auditions.push({ ...sample, voiceId, label });
-        row.auditions = auditions;
+        target2.auditions = auditions;
       }
       const next = await this.load(data);
       assertRevision(await this.load(), current.revision);
@@ -468,7 +510,8 @@ var StudioProject = class _StudioProject {
       const current = await this.read(manifest);
       const data = current ?? (allowScan ? await this.inventory() : null);
       check(data, "Create a manifest with init first.");
-      assertRevision(await this.load(current ?? void 0), expected);
+      const active = await this.load(current ?? void 0);
+      assertRevision(active, expected);
       const rows = new Map(
         list(data.lines, "lines").map(record).map((r) => [r.id, r])
       );
@@ -476,23 +519,30 @@ var StudioProject = class _StudioProject {
       for (const item of list(changes, "changes", 500)) {
         const change = record(item);
         const id = str(change.id, "id", 1024);
-        const row = rows.get(id);
-        check(row && !edited.has(id), "Unknown or duplicate line id: " + id);
+        const shared = rows.get(id);
+        check(shared && !edited.has(id), "Unknown or duplicate line id: " + id);
         edited.add(id);
-        const { take, ...fields2 } = change;
+        const { take, text, voiceId, ...fields2 } = change;
+        const row = active.language && active.language !== active.sourceLanguage ? localizedLine(data, shared, active.language) : shared;
         check(
           Object.keys(fields2).every(
             (key) => ["id", "role", "scene", "visual", "text", "kind", "source", "voiceId", "translations"].includes(key)
           ),
           "Unexpected line field."
         );
-        if (fields2.text !== void 0 && fields2.text !== row.text) {
-          row.originalText ??= row.text ?? "";
+        const currentText = row.text ?? (row !== shared ? parseTranslations(shared.translations)?.[active.language] : void 0) ?? "";
+        if (text !== void 0 && text !== currentText) {
+          row.originalText ??= currentText;
           for (const key of ["takes", "auditions"])
-            if (row[key]) row[key] = list(row[key], key).map((t) => ({ text: row.text ?? "", ...record(t) }));
+            if (row[key]) row[key] = list(row[key], key).map((t) => ({ text: currentText, ...record(t) }));
         }
-        Object.assign(row, fields2);
-        if (take !== void 0) row.takes = [...list(row.takes ?? [], "takes"), take];
+        Object.assign(shared, fields2);
+        if (text !== void 0) row.text = text;
+        if (voiceId !== void 0) row.voiceId = voiceId;
+        if (take !== void 0) {
+          const transcript = text ?? (row === shared ? currentText : row.text ?? parseTranslations(shared.translations)?.[active.language] ?? "");
+          row.takes = [...list(row.takes ?? [], "takes"), { text: transcript, ...record(take) }];
+        }
       }
       check(edited.size, "Provide at least one change.");
       const result = await this.validate(await this.load(data));
@@ -501,7 +551,49 @@ var StudioProject = class _StudioProject {
       return { ...result, edited: [...edited] };
     });
   }
-  async signature() {
+  async setLanguage(expected, locale) {
+    return this.mutate(async () => {
+      const data = await this.read(manifest);
+      check(data, "Map dialogue before switching language.");
+      const current = await this.load(data);
+      assertRevision(current, expected);
+      check(typeof locale === "string" && current.languages?.includes(locale), "Unknown dubbing language.");
+      data.sourceLanguage = current.sourceLanguage;
+      data.language = locale;
+      edition(data);
+      const next = await this.load(data);
+      await this.write(manifest, data);
+      return { language: locale, revision: next.revision };
+    });
+  }
+  // Applying or restoring an original affects every dub. Read only recording
+  // references from the other languages, without switching the active project.
+  async inactiveRecordingPaths(project) {
+    const paths = /* @__PURE__ */ new Set();
+    const collect = (entries) => {
+      for (const take of list(entries ?? [], "recordings")) paths.add(audioPath(record(take).path));
+    };
+    const data = await this.read(manifest);
+    for (const raw of list(data?.lines ?? [], "lines")) {
+      const line = record(raw);
+      const versions = Object.entries(record(line.dubs ?? {}));
+      versions.push([project.sourceLanguage ?? "", line]);
+      for (const [language, version] of versions) {
+        if (language === project.language) continue;
+        const performance = record(version);
+        collect(performance.takes);
+        collect(performance.auditions);
+      }
+    }
+    for (const language of project.languages ?? []) {
+      if (language === project.language) continue;
+      const { recordings } = indexes({ language, sourceLanguage: project.sourceLanguage });
+      collect((await this.read(recordings))?.takes);
+    }
+    return paths;
+  }
+  async signature(project) {
+    const { recordings, selection } = indexes(project);
     return Promise.all(
       [manifest, recordings, selection, history].map(async (path) => {
         try {
@@ -520,7 +612,31 @@ var StudioProject = class _StudioProject {
     const mode = data?.mode ?? "files";
     check(mode === "files" || mode === "packed", "Expected mode files or packed.");
     const lines = list(data ? data.lines : (await this.inventory()).lines, "lines").map(parseLine);
-    const cast = list(data?.cast ?? [], "cast").map(parseMember);
+    let cast = list(data?.cast ?? [], "cast").map(parseMember);
+    const info = languageInfo(data, lines);
+    const { language, sourceLanguage } = info;
+    const { recordings, selection } = indexes(info);
+    if (data && language && language !== sourceLanguage) {
+      const members = list(edition(data, false).cast ?? [], "cast").map(parseMember);
+      const assigned = new Map(members.map((m) => [m.role, m]));
+      check(assigned.size === members.length, "Duplicate localized role.");
+      cast = cast.map(({ role, portrait }) => ({ ...assigned.get(role), role, portrait }));
+      const existing = new Set(cast.map((m) => m.role));
+      cast.push(...members.filter((m) => !existing.has(m.role)));
+      const rows = list(data.lines, "lines").map(record);
+      for (const [i, line] of lines.entries()) {
+        if (line.kind !== "voice") continue;
+        const versions = record(rows[i].dubs ?? {});
+        const localized = Object.hasOwn(versions, language) ? record(versions[language]) : {};
+        line.text = str(localized.text ?? line.translations?.[language], "text", 5e3, true);
+        line.originalText = localized.originalText === void 0 ? void 0 : str(localized.originalText, "originalText", 5e3, true);
+        line.voiceId = str(localized.voiceId, "voiceId", 256, true);
+        line.takes = list(localized.takes ?? [], "takes", 200).map((t) => parseTake(t, line.text));
+        line.auditions = list(localized.auditions ?? [], "auditions", 200).map((t) => parseTake(t, line.text));
+        for (const rows2 of [line.takes, line.auditions])
+          check((/* @__PURE__ */ new Set([line.path, ...rows2.map((t) => t.path)])).size === rows2.length + 1, "Duplicate localized audio.");
+      }
+    }
     check(new Set(cast.map((m) => m.role)).size === cast.length, "Duplicate cast role.");
     const keys = new Map(lines.map((l) => [l.id, l]));
     check(keys.size === lines.length, "Every line needs a unique id.");
@@ -541,7 +657,7 @@ var StudioProject = class _StudioProject {
       check(r.mode === "voices" || r.mode === "takes", "Invalid round type.");
       const paths = list(r.paths, "round recordings", 5).map(audioPath);
       check(
-        typeof r.requested === "number" && Number.isInteger(r.requested) && r.requested >= 3 && r.requested <= 5 && paths.length <= r.requested,
+        typeof r.requested === "number" && Number.isInteger(r.requested) && r.requested >= (r.mode === "voices" ? 3 : 2) && r.requested <= 5 && paths.length <= r.requested,
         "Invalid round size."
       );
       (line.rounds ??= []).push({ key: str(r.key, "round", 64), mode: r.mode, paths, requested: r.requested });
@@ -560,6 +676,7 @@ var StudioProject = class _StudioProject {
     const source = data ? "manifest" : "scan";
     const audioRevision = revision(await this.read(history));
     return {
+      ...info,
       project,
       source,
       mode,
@@ -567,7 +684,7 @@ var StudioProject = class _StudioProject {
       lines,
       choices,
       audioRevision,
-      revision: revision({ project, source, mode, cast, lines, choices, audioRevision })
+      revision: revision({ ...info, project, source, mode, cast, lines, choices, audioRevision })
     };
   }
   async validate(full) {
@@ -616,13 +733,22 @@ var StudioProject = class _StudioProject {
   // Keep review metadata separate from the list of approved replacements.
   // Assignments and their prior values commit together under the same file lock.
   async writeReview(state, line, choices, favorites, used) {
+    const { selection } = indexes(state);
     const old = await this.read(selection);
     const marks = list(old?.marks ?? [], "recording marks").filter(
       (m) => record(m).id !== line.id || record(m).original !== line.path
     );
     marks.push({ id: line.id, original: line.path, favorites, used });
     list(marks, "recording marks");
-    await this.write(selection, { ...old, version: 1, project: state.project, mode: state.mode, lines: choices, marks });
+    await this.write(selection, {
+      ...old,
+      version: 1,
+      language: state.language,
+      project: state.project,
+      mode: state.mode,
+      lines: choices,
+      marks
+    });
   }
   async favorite(input) {
     return this.mutate(async () => {
@@ -640,11 +766,12 @@ var StudioProject = class _StudioProject {
         const old = full.cast.find((m) => m.role === role);
         const favorites = (old?.favorites ?? []).filter((v) => v.id !== voice.id);
         if (enabled) favorites.unshift(voice);
-        const cast = list(data.cast ?? [], "cast").map(record);
+        const dub = edition(data);
+        const cast = list(dub.cast ?? [], "cast").map(record);
         const member = cast.find((m) => parseMember(m).role === role);
         if (member) member.favorites = favorites;
         else cast.push({ role, favorites });
-        data.cast = cast;
+        dub.cast = cast;
         await this.load(data);
         await this.write(manifest, data);
       } else {
@@ -714,7 +841,7 @@ var StudioProject = class _StudioProject {
     const revision2 = await this.saveTake(line, take, state.revision);
     return { revision: revision2, take };
   }
-  async nextRecordings(line, take, audition = false, round) {
+  async nextRecordings(recordings, line, take, audition = false, round) {
     const previous = await this.read(recordings);
     const takes = list(previous?.takes ?? [], "generated takes", take ? 9999 : 1e4);
     if (take) takes.push({ id: line.id, original: line.path, ...take, ...audition ? { audition: true } : {} });
@@ -731,8 +858,10 @@ var StudioProject = class _StudioProject {
   }
   async saveRound(line, round, expected) {
     return this.mutate(async () => {
-      assertRevision(await this.load(), expected);
-      await this.write(recordings, await this.nextRecordings(line, void 0, false, round));
+      const state = await this.load();
+      assertRevision(state, expected);
+      const { recordings } = indexes(state);
+      await this.write(recordings, await this.nextRecordings(recordings, line, void 0, false, round));
       return (await this.load()).revision;
     });
   }
@@ -740,21 +869,27 @@ var StudioProject = class _StudioProject {
   // waiting for speech. Check index capacity and revision before incurring cost.
   async withGeneration(line, take, audition, expected, work, round) {
     return this.exclusive(".aniwaffle/generation.lock", async () => {
-      encodeProjectFile(await this.nextRecordings(line, take, audition, round));
-      assertRevision(await this.load(), expected);
+      const state = await this.load();
+      assertRevision(state, expected);
+      encodeProjectFile(await this.nextRecordings(indexes(state).recordings, line, take, audition, round));
       return work();
     });
   }
   async saveTake(line, take, expected, audition = false, round) {
     return this.mutate(async () => {
-      if (expected !== void 0) assertRevision(await this.load(), expected);
-      await this.write(recordings, await this.nextRecordings(line, take, audition, round));
+      const state = await this.load();
+      if (expected !== void 0) assertRevision(state, expected);
+      const { recordings } = indexes(state);
+      await this.write(recordings, await this.nextRecordings(recordings, line, take, audition, round));
       return (await this.load()).revision;
     });
   }
 };
 
 // src/bridge.ts
+function loginRejected(code) {
+  return code === "unauthorized" || code === "not_logged_in" || code === "invalid_login";
+}
 function invoke(env, command, args, input = {}, signal) {
   return new Promise((resolve2, reject) => {
     const child = execFile(
@@ -775,7 +910,7 @@ function invoke(env, command, args, input = {}, signal) {
               code: "cli_missing",
               status: 503,
               retryable: false,
-              message: "Install @aniwaffle/cli and run aniwaffle login, or use Studio offline."
+              message: "Install @aniwaffle/cli and run aniwaffle login."
             })
           );
           return;
@@ -789,7 +924,7 @@ function invoke(env, command, args, input = {}, signal) {
               code: /^[a-z_0-9]{1,64}$/.test(code) ? code : "cli_failed",
               status: 502,
               retryable: false,
-              message: code === "unauthorized" ? "Run aniwaffle login and check your workspace." : "aniwaffle " + command + " failed. Check your CLI version, permissions and workspace."
+              message: loginRejected(code) ? "Run aniwaffle login and check your workspace." : "aniwaffle " + command + " failed. Check your CLI version, permissions and workspace."
             })
           );
         } catch {
@@ -866,7 +1001,7 @@ var StudioAccount = class {
     this.api = api;
   }
   get prompt() {
-    return !this.options.offline && !this.api;
+    return !this.api;
   }
   cancel() {
     this.pending?.abort();
@@ -885,6 +1020,7 @@ var StudioAccount = class {
         );
       const { apiOrigin, organizationId } = await identity(env, org, origin, signal);
       signal.throwIfAborted();
+      let workspaceName;
       if (!organizationId || selected) {
         const data = await invoke(env, "organizations list", ["--origin", apiOrigin], {}, signal);
         signal.throwIfAborted();
@@ -897,11 +1033,13 @@ var StudioAccount = class {
           this.available = { state: "workspace", origin: apiOrigin, workspaces };
           return this.available;
         }
-        check(this.available?.origin === apiOrigin && workspaces.some((o) => o.id === selected), "Workspace changed.");
+        const workspace = workspaces.find((o) => o.id === selected);
+        check(this.available?.origin === apiOrigin && workspace, "Workspace changed.");
+        workspaceName = workspace.name;
       }
       const api = await workspaceApi(env, apiOrigin, selected || organizationId);
       signal.throwIfAborted();
-      this.api = api;
+      this.api = { ...api, workspaceName };
       this.version++;
       this.available = void 0;
     }
@@ -913,8 +1051,8 @@ var StudioAccount = class {
     } catch (error) {
       if (error instanceof StudioError) {
         if (error.code === "cli_missing") return { state: "missing" };
-        if (error.code === "unauthorized" || error.code === "not_logged_in") return { state: "signedOut" };
         if (error.code === "invalid_login") return { state: "invalidLogin" };
+        if (loginRejected(error.code)) return { state: "signedOut" };
       }
       if (error instanceof Error && error.message.includes("needs tts generate")) return { state: "unsupported" };
       return { state: "error" };
@@ -983,7 +1121,15 @@ async function catalog(api) {
 async function design(api, action2, input) {
   if (!api.designSupported && action2 === "capabilities") return { available: false, languages: [] };
   check(api.designSupported, "Voice Design is unavailable with this CLI.");
-  if (action2 === "capabilities") return api.run("voices design-capabilities", {});
+  if (action2 === "capabilities") {
+    try {
+      return await api.run("voices design-capabilities", {});
+    } catch (error) {
+      if (error instanceof StudioError && (error.code === "not_found" || error.code === "forbidden"))
+        return { available: false, languages: [] };
+      throw error;
+    }
+  }
   if (action2 === "design") return api.run("voices design", { language: input.language, description: input.description });
   const draftId = str(input.draftId, "draftId", 40);
   if (action2 === "save") return api.run("voices save-design", { draftId, name: input.name });
@@ -1110,7 +1256,7 @@ function planRound(state, input) {
     const id = oneOff?.id ?? voiceFor(state, line);
     check(id && !id.startsWith("local:"), "Choose a workspace voice first.");
     const count = input.count === void 0 ? 3 : input.count;
-    check(typeof count === "number" && Number.isInteger(count) && count >= 3 && count <= 5, "Choose 3 to 5 takes.");
+    check(typeof count === "number" && Number.isInteger(count) && count >= 2 && count <= 5, "Choose 2 to 5 takes.");
     check(
       input.voices === void 0 && (input.vary === void 0 || typeof input.vary === "boolean"),
       "Expected a pace option and the assigned voice."
@@ -1694,9 +1840,10 @@ function target(path) {
   return path;
 }
 var mediaKey = (path) => path.normalize("NFC").toLowerCase();
-function referenceGuard(project) {
+async function referenceGuard(store, project) {
   const originals = /* @__PURE__ */ new Map();
   const linked = /* @__PURE__ */ new Set();
+  for (const path of await store.inactiveRecordingPaths(project)) linked.add(mediaKey(path));
   for (const line of project.lines) {
     if (line.path) {
       const key = mediaKey(line.path);
@@ -1713,8 +1860,7 @@ function referenceGuard(project) {
     );
   };
 }
-function plan(full) {
-  const guard = referenceGuard(full);
+async function plan(store, full) {
   const project = dialogueOnly(full);
   const byId = new Map(project.lines.map((l) => [l.id, l]));
   check(project.choices.length, "Choose at least one take first.");
@@ -1722,6 +1868,7 @@ function plan(full) {
     project.mode === "files",
     "Packed project. Ask the current coding agent to apply verified dialogue choices with the project adapter."
   );
+  const guard = await referenceGuard(store, full);
   return project.choices.map((choice) => {
     check(
       choice.path && choice.originalSha256,
@@ -1750,7 +1897,7 @@ function plan(full) {
   });
 }
 async function restorePlan(store, project) {
-  const guard = referenceGuard(project);
+  const guard = await referenceGuard(store, project);
   const previous = await store.read(history);
   check(previous && previous.state !== "undone", "No pending backup to restore.");
   const run2 = str(previous.run, "backup id", 36);
@@ -1778,7 +1925,7 @@ async function verify(store, change) {
   check(sha(before) === change.before && sha(after) === change.after, "Audio changed since review: " + change.path);
   return { before, after };
 }
-async function afterApply(store, files) {
+async function afterApply(store, files, selection) {
   const saved = await store.read(selection);
   if (!saved) return;
   const marks = list(saved.marks ?? [], "recording marks").map(record);
@@ -1801,13 +1948,14 @@ async function afterApply(store, files) {
 }
 async function changeFiles(store, undo, confirm) {
   const project = await store.load();
-  const files = undo ? await restorePlan(store, project) : plan(project);
+  const files = undo ? await restorePlan(store, project) : await plan(store, project);
   const action2 = undo ? "undo" : "apply";
   const fingerprint = revision({ action: action2, files, revision: project.revision });
   for (const file of files) await verify(store, file);
   if (confirm === void 0) return { action: action2, files, confirm: fingerprint, preview: true };
   check(confirm === fingerprint, "Plan changed. Preview it again.");
-  const remaining = undo ? void 0 : await afterApply(store, files);
+  const { selection } = indexes(project);
+  const remaining = undo ? void 0 : await afterApply(store, files, selection);
   const run2 = randomUUID6();
   const journal = files.map(({ path, take, before, after }) => ({ path, take, before, after }));
   if (!undo) {
@@ -1879,7 +2027,7 @@ function send(res, status, data, type = "application/json") {
 var html = (theme) => '<!doctype html><html data-view="file" data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
 async function readTheme(config) {
   const saved = config && await readFile6(join3(config, "theme"), "utf8").catch(() => null);
-  return isTheme(saved) ? saved : "system";
+  return isTheme(saved) ? saved : "dark";
 }
 async function saveTheme(config, theme) {
   const tmp = join3(config, "theme." + randomBytes(12).toString("hex"));
@@ -1904,7 +2052,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
   let project = dialogueOnly(await store.load());
   let signatures = "";
   const refresh = async (force = false) => {
-    const next = await store.signature();
+    const next = await store.signature(project);
     if (force || signatures !== next) {
       project = dialogueOnly(await store.load());
       signatures = next;
@@ -1927,7 +2075,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       const file = script2 ? new URL("../assets/studio-ui.js", import.meta.url) : new URL("../assets/studio-ui.css", import.meta.url);
       return send(res, 200, await readFile6(file), script2 ? "text/javascript" : "text/css");
     }
-    if (req.method === "GET" && pending && path === pending.path) {
+    if (req.method === "GET" && !account?.prompt && pending && path === pending.path) {
       const snapshot = pending.html;
       clear();
       res.writeHead(200, {
@@ -1951,6 +2099,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       return send(res, 200, {
         pid: process.pid,
         accountSetup: true,
+        requiresLogin: !!account,
         rounds: true,
         redub: true,
         promptLogin: account?.prompt ?? false,
@@ -1972,6 +2121,23 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
       stop();
       return;
     }
+    if (req.method === "POST" && path === "/api/account" && account) {
+      const data2 = await body(req, false);
+      const cancel = () => {
+        if (!res.writableEnded) account.cancel();
+      };
+      res.once("close", cancel);
+      try {
+        return send(res, 200, await account.request(data2.action, data2.workspace));
+      } finally {
+        res.off("close", cancel);
+      }
+    }
+    if (account?.prompt) {
+      if (req.method === "GET" && path === "/api/state")
+        return send(res, 200, { promptLogin: true, origin: null, connection: account.version });
+      return send(res, 403, { error: "Sign in to Aniwaffle and choose a workspace to open Studio." });
+    }
     if (req.method === "GET") {
       const state = await refresh(url.searchParams.has("refresh"));
       if (req.method === "GET" && path === "/api/handoff")
@@ -1983,11 +2149,12 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         return send(res, 200, {
           ...state,
           connection: account?.version ?? 0,
-          promptLogin: account?.prompt ?? false,
+          promptLogin: false,
           playtest: !!game,
           designSupported: api?.designSupported ?? false,
           origin: api?.apiOrigin ?? null,
-          workspace: api?.organizationId
+          workspace: api?.organizationId,
+          workspaceName: api?.workspaceName
         });
       }
       if (req.method === "GET" && path === "/api/portrait") {
@@ -2012,17 +2179,6 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     }
     if (req.method !== "POST") return send(res, 404, { error: "Unknown route." });
     const data = await body(req, upload);
-    if (path === "/api/account" && account) {
-      const cancel = () => {
-        if (!res.writableEnded) account.cancel();
-      };
-      res.once("close", cancel);
-      try {
-        return send(res, 200, await account.request(data.action, data.workspace));
-      } finally {
-        res.off("close", cancel);
-      }
-    }
     if (path === "/api/stop-round") {
       const id = str(data.requestId, "request id", 64);
       if (!cancelledRounds.has(id)) {
@@ -2051,9 +2207,16 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
           "Unknown dialogue line."
         );
       if (path === "/api/handoff") return send(res, 200, await requestAgent(store, state.revision, data.action));
-      if (path === "/api/playtest") {
+      if (path === "/api/playtest" || path === "/api/export-game") {
         check(game, "No playtest prepared. Ask the agent for a game copy.");
         const html2 = await playtest(store, state.revision, game);
+        if (path === "/api/export-game") {
+          const doc = html2.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+          const policy = "default-src 'none'; frame-src 'self' about:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+          const copy = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>Aniwaffle · Playtest</title><style>body{margin:0;background:#111}iframe{display:block;width:100vw;height:100vh;border:0}</style><iframe title="Playtest" sandbox="allow-scripts allow-pointer-lock" allow="autoplay; fullscreen" referrerpolicy="no-referrer" srcdoc="${doc}"></iframe>`;
+          res.setHeader("Content-Disposition", 'attachment; filename="playtest.html"');
+          return send(res, 200, Buffer.from(copy), "application/octet-stream");
+        }
         const url2 = "/playtest/" + randomBytes(32).toString("hex");
         clear();
         pending = { path: url2, html: html2, timer: setTimeout(clear, 6e4).unref() };
@@ -2069,6 +2232,7 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
         const voiceId = data.voiceId === null ? "" : str(data.voiceId, "voiceId", 256);
         return send(res, 200, await store.edit(state.revision, [{ id, voiceId }], true));
       }
+      if (path === "/api/language") return send(res, 200, await store.setLanguage(state.revision, data.language));
       if (path === "/api/script") {
         const id = str(data.id, "id", 1024);
         check(typeof data.text === "string", "Enter dialogue text.");
@@ -2117,8 +2281,10 @@ async function serveStudio(store, initialApi, config, enablePlaytest = false, ac
     const version = account?.version;
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy();
-      if (error instanceof StudioError && error.code === "unauthorized" && account?.version === version)
-        account?.invalidate();
+      if (error instanceof StudioError && loginRejected(error.code) && account && account.version === version) {
+        account.invalidate();
+        clear();
+      }
       const status = error instanceof StudioError ? error.status : 400;
       send(res, status && status >= 400 && status < 600 ? status : 500, {
         error: error instanceof Error ? error.message : "Studio failed."
@@ -2159,7 +2325,8 @@ var inputs = {
   account: [],
   scan: [],
   check: [],
-  init: ["version", "mode", "project", "cast", "lines"],
+  init: ["version", "mode", "project", "cast", "lines", "sourceLanguage"],
+  language: ["language", "revision"],
   cast: ["revision", "role", "voiceId", "label", "preview"],
   keep: ["revision", "id", "path"],
   favorite: ["id", "take", "role", "voice", "enabled", "revision"],
@@ -2204,7 +2371,7 @@ async function background(root, options) {
     "--json",
     "--no-open",
     ...options.playtest ? ["--playtest"] : [],
-    ...api ? ["--online"] : account.offline ? ["--offline"] : [],
+    ...api ? ["--online"] : [],
     ...origin ? ["--origin", origin] : [],
     ...org ? ["--org", org] : []
   ];
@@ -2251,11 +2418,11 @@ async function run(command, body2, opts) {
     const existing = await session(file);
     if (existing) {
       check(
-        existing.redub,
+        existing.requiresLogin === true,
         "A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again."
       );
       check(
-        !!existing.playtest === !!opts.playtest && (existing.origin ? !opts.account.offline : !!existing.promptLogin !== !!opts.account.offline) && (!opts.api || existing.origin === opts.api.apiOrigin && existing.workspace === opts.api.organizationId) && (!opts.account.org || existing.workspace === opts.account.org) && (!opts.account.origin || existing.origin === opts.account.origin),
+        !!existing.playtest === !!opts.playtest && (!opts.api || existing.origin === opts.api.apiOrigin && existing.workspace === opts.api.organizationId) && (!opts.account.org || existing.workspace === opts.account.org) && (!opts.account.origin || existing.origin === opts.account.origin),
         "Studio is already open with different connection settings. Run studio.mjs stop before switching."
       );
       opts.open?.(existing.url);
@@ -2308,6 +2475,7 @@ async function run(command, body2, opts) {
   if (command === "reply") return reply(store, body2);
   if (command === "init") return store.init(body2);
   if (command === "cast") return store.castVoice(body2);
+  if (command === "language") return store.setLanguage(body2.revision, body2.language);
   if (command === "edit") return store.edit(body2.revision, body2.changes);
   if (command === "discover") return discover(store);
   if (command === "map") return mapScript(store, body2);
@@ -2373,7 +2541,7 @@ var usage = `Aniwaffle Voice Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.
-serve       Serve in the foreground. Sign in on first open. Use --offline to skip, --online to require a ready CLI.
+serve       Serve in the foreground. Sign in to open the editor. Use --online to require a ready CLI at startup.
             Add --playtest for a reviewed .aniwaffle/playtest.html in a sandboxed frame.
 wait        Read a local preview request and verified choices. Optional -f timeout=30
 reply       Answer the current request with id, revision and message
@@ -2388,6 +2556,7 @@ renpy       Extract a proposed plan and warnings from literal Ren'Py scripts
 init        Create .aniwaffle/manifest.json from the scan or a version 1 plan
 check       Validate recordings and scenes. See sceneReview for missing cue IDs and next steps
 list        Read lines and revision. Filter with id, query, offset, limit
+language    Switch the project dub using language and revision from list
 cast        Set a role default with revision, role, voiceId and optional label. Use null to clear
 round       Compare 3–5 voices or readings of one saved line. Preview first. See references/casting.md
 favorite    Star a role voice or a line recording with revision and enabled
@@ -2443,6 +2612,7 @@ async function runCli({
     }
     check(positionals.length === 1 && studioCommands.includes(cmd), "Unknown command. Run studio.mjs --help.");
     const session2 = cmd === "start" || cmd === "serve";
+    check(!session2 || !v.offline, "Studio requires sign-in. Remove --offline to continue.");
     check(!v.playtest || session2, "--playtest requires start or serve.");
     check(!v.online || session2 || cmd === "generate", "Use --online with start or serve.");
     check(!v.offline || !v.online && cmd !== "generate" && cmd !== "doctor", "Conflicting offline options.");
@@ -2462,7 +2632,7 @@ async function runCli({
       }
     }
     const config = join5(env.HOME || env.USERPROFILE || homedir2(), ".aniwaffle-voice-studio");
-    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin, offline: v.offline };
+    const options = { env: studioEnv(env, config), config, org: v.org, origin: v.origin };
     if (cmd === "account") {
       check(!v.offline, "Account checks require a connection.");
       result(await new StudioAccount(options).request());

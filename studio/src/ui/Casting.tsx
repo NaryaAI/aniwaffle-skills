@@ -1,4 +1,3 @@
-import { soundStatus } from './library'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { CastMember, Line, Voice, StudioState, Take } from '../types'
 import { CompareBar, Star, useCollection, useCompare } from './Compare'
@@ -7,6 +6,7 @@ import { request } from './api'
 import { Icon } from './Icons'
 import { Track } from './Track'
 import type { Translate } from './language'
+import './casting.css'
 
 export function Portrait({ member, name, hero = false }: { member?: CastMember; name: string; hero?: boolean }) {
   const path = member?.portrait
@@ -54,7 +54,8 @@ interface Props {
   t: Translate
   busy: boolean
   load: () => void
-  setup: () => void
+  loading: boolean
+  loadFailed: boolean
   design: () => void
   assign: (voice: Voice | null) => void
   audition: (voice: Voice) => void
@@ -67,7 +68,17 @@ interface Props {
   auto?: string
 }
 
-export function VoiceInput({ t, apply, busy }: { t: Translate; apply: (id: string) => void; busy: boolean }) {
+export function VoiceInput({
+  t,
+  apply,
+  busy,
+  label,
+}: {
+  t: Translate
+  apply: (id: string) => void
+  busy: boolean
+  label?: string
+}) {
   const [raw, change] = useState('')
   return (
     <form
@@ -87,7 +98,7 @@ export function VoiceInput({ t, apply, busy }: { t: Translate; apply: (id: strin
         onChange={(e) => change(e.target.value)}
       />
       <button className="outline" disabled={busy || !raw.trim()}>
-        {t('applyId')}
+        {label ?? t('applyId')}
       </button>
     </form>
   )
@@ -155,7 +166,8 @@ export function Casting({
   busy,
   load,
   design,
-  setup,
+  loading,
+  loadFailed,
   assign,
   audition,
   roundKey,
@@ -168,18 +180,16 @@ export function Casting({
 }: Props) {
   const role = roleOf(line)
   const member = state.cast.find((c) => c.role === role)
-  const [candidate, setCandidate] = useState('')
   const [query, setQuery] = useState('')
-  const [manual, showManual] = useState(false)
   const { root, pair, stop, listenAll, error, against, hashes, ready, played } = useCompare()
   const favorites = new Set(member?.favorites?.map((v) => v.id))
   const prior = new Set(member?.used?.map((v) => v.id))
   const collection = useCollection(
     (line.rounds ?? []).filter((r) => r.mode === 'voices'),
-    !!(member?.voiceId || prior.size || favorites.size),
+    !!(prior.size || favorites.size),
     roundKey,
   )
-  const { round, group, stars, limit, more } = collection
+  const { rounds, round, group, stars, limit, more } = collection
   const clips = new Map([...line.takes, ...line.auditions].map((t) => [t.path, t]))
   const roundItems = new Map<string, Take>()
   for (const path of round?.paths ?? []) {
@@ -188,32 +198,28 @@ export function Casting({
   }
   const sampleOf = (v: Voice) => roundItems.get(v.id) ?? auditionFor(line, v.id)
   const byId = new Map(voices.map((v) => [v.id, v]))
+  const labelCount = new Map<string, number>()
+  for (const v of voices) labelCount.set(v.label, (labelCount.get(v.label) ?? 0) + 1)
   const current = member?.voiceId ? byId.get(member.voiceId) : undefined
+  const canCompare = voices.filter((v) => !v.id.startsWith('local:') || auditionFor(line, v.id)).length >= 3
+  const search = query.toLowerCase().trim()
+  const matches = (v: Voice) => (!stars || favorites.has(v.id)) && (v.id + ' ' + v.label).toLowerCase().includes(search)
   const matching = (
     round ? [...roundItems.keys()].map((id) => byId.get(id)).filter((v): v is Voice => !!v) : voices
-  ).filter(
-    (v) =>
-      v !== current &&
-      (!stars || favorites.has(v.id)) &&
-      (group !== 'saved' || favorites.has(v.id) || prior.has(v.id)) &&
-      (v.id + ' ' + v.label).toLowerCase().includes(query.toLowerCase().trim()),
-  )
+  ).filter((v) => v !== current && matches(v) && (group !== 'saved' || favorites.has(v.id) || prior.has(v.id)))
   const visible = matching.slice(0, limit)
-  if (current) visible.unshift(current)
-  const active = visible.find((v) => v.id === candidate) ?? visible[0]
-  const assigned = active && active.id === member?.voiceId
+  if (current && matches(current)) visible.unshift(current)
   const paths = (
     round
       ? [...roundItems.keys()].map((id) => visible.find((v) => v.id === id)).filter((v): v is Voice => !!v)
       : visible
   )
-    .filter((v) => !stars || favorites.has(v.id))
     .map((v) => sampleOf(v)?.path)
     .filter((p): p is string => !!p)
+  const swap = against(current && visible.includes(current) ? sampleOf(current)?.path : undefined, paths)
   function changeView() {
     stop()
     root.current?.querySelectorAll('audio').forEach((a) => a.pause())
-    setCandidate('')
     setQuery('')
   }
   return (
@@ -223,21 +229,39 @@ export function Casting({
         <div className="heroInner">
           <div className="line heroName">
             <h1>{role}</h1>
-            <span className={'status' + (member?.voiceId ? ' ready' : '')}>
-              {member?.voiceId && <Icon name="sound" />}
-              {member?.voiceId ? member.label || member.voiceId : t(soundStatus([line]))}
+            <span className={'status' + (current ? ' ready' : '')} role="status">
+              {current && <Icon name="sound" />}
+              <span>{current?.label || t('noDefault')}</span>
             </span>
           </div>
           <div className="line promptHead">
             <b>{t('auditionLine')}</b>
             {step}
           </div>
-          <p className="quote">{line.text || line.scene || line.id}</p>
+          {line.text.trim() ? (
+            <p className="quote">{line.text}</p>
+          ) : (
+            <button className="link" disabled={busy} onClick={desk}>
+              {t('noTranslation')}
+              <Icon name="next" />
+            </button>
+          )}
         </div>
       </section>
       <section className="audition" ref={root}>
         <div className="sectionHead line">
           <h2>{t('voiceOptions')}</h2>
+          {!loadFailed && (
+            <button
+              className="icon load"
+              title={t('voices')}
+              aria-label={t('voices')}
+              disabled={busy || loading}
+              onClick={load}
+            >
+              <Icon name="reload" />
+            </button>
+          )}
           <div className="tools">
             {paths.length > 1 && (
               <button
@@ -249,30 +273,35 @@ export function Casting({
                 {t(pair ? 'stop' : 'listenAll')} · {paths.length}
               </button>
             )}
-            <button className="link load" disabled={busy} onClick={state.origin ? load : setup}>
-              <Icon name="reload" />
-              {t('voices')}
-            </button>
-            <button className="outline sculpt" disabled={busy} onClick={design}>
-              <Icon name="spark" />
-              {t('design')}
-            </button>
-            <button className="primary voiceRound" disabled={busy || dirty || !line.text.trim()} onClick={compare}>
-              <Icon name="layers" />
-              {t('tryVoices')}
-            </button>
+            {canCompare && (
+              <button className="outline voiceRound" disabled={busy || dirty || !line.text.trim()} onClick={compare}>
+                <Icon name="layers" />
+                {t('tryVoices')}
+              </button>
+            )}
+            {state.designSupported && (
+              <button className="primary sculpt" disabled={busy || dirty} onClick={design}>
+                <Icon name="spark" />
+                {t('design')}
+              </button>
+            )}
           </div>
         </div>
         {dirty && <small>{t('saveRound')}</small>}
+        {loading && <p role="status">{t('loadingVoices')}</p>}
+        {!loading && loadFailed && (
+          <p role="alert" className="line">
+            {t('voiceLoadFailed')}
+            <button className="link" disabled={busy} onClick={load}>
+              {t('voices')}
+            </button>
+          </p>
+        )}
         {error && <p role="alert">{t('badAudio')}</p>}
-        <CompareBar
-          casting
-          t={t}
-          against={against(current && sampleOf(current)?.path, paths)}
-          collection={collection}
-          stop={changeView}
-        />
-        {!round && voices.length > 6 && (
+        {(rounds.length > 0 || !!prior.size || !!favorites.size || stars || group === 'saved' || swap) && (
+          <CompareBar casting t={t} against={swap} collection={collection} stop={changeView} />
+        )}
+        {!round && (query || voices.length > 6) && (
           <input
             type="search"
             className="query voiceFilter"
@@ -287,37 +316,29 @@ export function Casting({
           />
         )}
         <div className="takes">
-          {!visible.length && (
-            <p className="callout">{t(query ? 'filterEmpty' : voices.length ? 'savedEmpty' : 'noSamples')}</p>
+          {!visible.length && !loading && !loadFailed && (
+            <p className="callout">{t(query ? 'noMatch' : voices.length ? 'savedEmpty' : 'noVoices')}</p>
           )}
           {visible.map((v, i) => {
             const sample = sampleOf(v)
+            const assigned = current === v
+            const local = v.id.startsWith('local:')
+            const hint =
+              labelCount.get(v.label)! > 1
+                ? v.id
+                : !assigned && prior.has(v.id)
+                  ? t('usedBefore')
+                  : local
+                    ? t('localOnly')
+                    : ''
             const meta = (
-              <div className="trackName" title={v.label + ' · ' + v.id}>
-                <b>
-                  {v.label}
-                  {v.id === member?.voiceId && <small className="bound">{t('assigned')}</small>}
-                </b>
-                <span>
-                  {v !== current && prior.has(v.id)
-                    ? t('usedBefore')
-                    : v.id.startsWith('local:')
-                      ? t('localOnly')
-                      : v.label === v.id
-                        ? t('actor')
-                        : v.id}
-                </span>
+              <div className="trackName" title={v.label}>
+                <b>{v.label}</b>
+                {hint && <span title={hint}>{hint}</span>}
               </div>
             )
             return (
-              <div
-                className={'record candidate' + (active?.id === v.id ? ' focused' : '')}
-                key={v.id}
-                data-tone={i % 3}
-                onClick={(e) => {
-                  if (!(e.target as HTMLElement).closest('button,input,a')) setCandidate(v.id)
-                }}
-              >
+              <div className={'record candidate' + (assigned ? ' focused' : '')} key={v.id} data-tone={i % 3}>
                 {sample ? (
                   <Track
                     key={sample.path}
@@ -327,7 +348,6 @@ export function Casting({
                     title={v.label}
                     t={t}
                     onInteract={stop}
-                    onStart={() => setCandidate(v.id)}
                     onReady={ready(sample.path)}
                     autoplay={auto === sample.path && !played.current.has(auto)}
                   >
@@ -339,16 +359,18 @@ export function Casting({
                       <Icon name="sound" />
                     </span>
                     {meta}
-                    <button
-                      className="link auditionButton"
-                      onClick={() => {
-                        setCandidate(v.id)
-                        state.origin ? audition(v) : setup()
-                      }}
-                      disabled={busy || !line.text.trim() || v.id.startsWith('local:')}
-                    >
-                      {v.id.startsWith('local:') ? t('noSample') : t('preview')}
-                    </button>
+                    {local ? (
+                      <small className="muted auditionButton">{t('noSample')}</small>
+                    ) : (
+                      <button
+                        className="link auditionButton"
+                        aria-label={t('preview') + ' · ' + v.label}
+                        disabled={busy || dirty || !line.text.trim()}
+                        onClick={() => audition(v)}
+                      >
+                        {t('preview')}
+                      </button>
+                    )}
                   </>
                 )}
                 <Star
@@ -358,14 +380,24 @@ export function Casting({
                   on={favorites.has(v.id)}
                   toggle={() => favorite(v, !favorites.has(v.id))}
                 />
-                <button
-                  className="radio"
-                  aria-pressed={active?.id === v.id}
-                  aria-label={t('choose') + ' ' + v.label}
-                  onClick={() => setCandidate(v.id)}
-                >
-                  {active?.id === v.id && <Icon name="check" />}
-                </button>
+                {assigned ? (
+                  <span className="bound">
+                    <Icon name="check" />
+                    {t('assigned')}
+                  </span>
+                ) : (
+                  <button
+                    className="use assign"
+                    aria-label={t('assign') + ' · ' + v.label}
+                    disabled={busy}
+                    onClick={() => {
+                      stop()
+                      assign(v)
+                    }}
+                  >
+                    {t('assign')}
+                  </button>
+                )}
               </div>
             )
           })}
@@ -382,55 +414,30 @@ export function Casting({
               {t('showMore')}
             </button>
           )}
-          <button className="link" aria-expanded={manual} disabled={busy} onClick={() => showManual(!manual)}>
-            <Icon name="plus" />
-            {t('enterId')}
-          </button>
-          {member?.voiceId && (
-            <button
-              className="link"
-              disabled={busy}
-              onClick={() => {
-                setCandidate('')
-                assign(null)
-              }}
-            >
-              {t('clearVoice')}
-            </button>
-          )}
+          <details className="manualVoice">
+            <summary>{t('advanced')}</summary>
+            <div className="row">
+              <label htmlFor="voice-id">{t('enterId')}</label>
+              {current && (
+                <button className="link" disabled={busy} onClick={() => assign(null)}>
+                  {t('clearVoice')}
+                </button>
+              )}
+            </div>
+            <VoiceInput
+              busy={busy}
+              t={t}
+              label={t('assign')}
+              apply={(id) => assign(byId.get(id) ?? { id, label: id })}
+            />
+          </details>
         </div>
-        {manual && (
-          <VoiceInput
-            busy={busy}
-            t={t}
-            apply={(id) => {
-              setCandidate(id)
-              setQuery('')
-              showManual(false)
-              assign({ id, label: voices.find((v) => v.id === id)?.label ?? id })
-            }}
-          />
-        )}
         <div className="commit">
-          <span className="muted">{t(assigned ? 'assignedHint' : 'keepOld')}</span>
-          {assigned || !active ? (
-            <button className="primary into" disabled={busy} onClick={desk}>
-              {t('into')}
-              <Icon name="next" />
-            </button>
-          ) : (
-            <button
-              className="primary assign"
-              disabled={busy}
-              onClick={() => {
-                stop()
-                assign(active)
-              }}
-            >
-              <Icon name="check" />
-              {t('assign')}
-            </button>
-          )}
+          <span className="muted">{t('keepOld')}</span>
+          <button className="outline into" disabled={busy} onClick={desk}>
+            {t('into')}
+            <Icon name="next" />
+          </button>
         </div>
       </section>
     </div>

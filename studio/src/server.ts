@@ -1,6 +1,7 @@
 import { runRound } from './rounds'
 import { dialogueOnly } from './dialogue'
-import type { StudioAccount } from './bridge'
+import { loginRejected, type StudioAccount } from './bridge'
+import type { LoginState } from './types'
 import { loadGame, playtest, currentRequest, requestAgent } from './handoff'
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -58,7 +59,7 @@ const html = (theme: Theme) =>
 // Studio config directory, independent of the game and the browser origin.
 async function readTheme(config?: string): Promise<Theme> {
   const saved = config && (await readFile(join(config, 'theme'), 'utf8').catch(() => null))
-  return isTheme(saved) ? saved : 'system'
+  return isTheme(saved) ? saved : 'dark'
 }
 async function saveTheme(config: string, theme: Theme) {
   const tmp = join(config, 'theme.' + randomBytes(12).toString('hex'))
@@ -93,7 +94,7 @@ export async function serveStudio(
   let project = dialogueOnly(await store.load())
   let signatures = ''
   const refresh = async (force = false) => {
-    const next = await store.signature()
+    const next = await store.signature(project)
     if (force || signatures !== next) {
       project = dialogueOnly(await store.load())
       signatures = next
@@ -118,7 +119,7 @@ export async function serveStudio(
         : new URL('../assets/studio-ui.css', import.meta.url)
       return send(res, 200, await readFile(file), script ? 'text/javascript' : 'text/css')
     }
-    if (req.method === 'GET' && pending && path === pending.path) {
+    if (req.method === 'GET' && !account?.prompt && pending && path === pending.path) {
       const snapshot = pending.html
       clear()
       res.writeHead(200, {
@@ -148,6 +149,7 @@ export async function serveStudio(
       return send(res, 200, {
         pid: process.pid,
         accountSetup: true,
+        requiresLogin: !!account,
         rounds: true,
         redub: true,
         promptLogin: account?.prompt ?? false,
@@ -169,6 +171,23 @@ export async function serveStudio(
       stop()
       return
     }
+    if (req.method === 'POST' && path === '/api/account' && account) {
+      const data = await body(req, false)
+      const cancel = () => {
+        if (!res.writableEnded) account.cancel()
+      }
+      res.once('close', cancel)
+      try {
+        return send(res, 200, await account.request(data.action, data.workspace))
+      } finally {
+        res.off('close', cancel)
+      }
+    }
+    if (account?.prompt) {
+      if (req.method === 'GET' && path === '/api/state')
+        return send(res, 200, { promptLogin: true, origin: null, connection: account.version } satisfies LoginState)
+      return send(res, 403, { error: 'Sign in to Aniwaffle and choose a workspace to open Studio.' })
+    }
     if (req.method === 'GET') {
       const state = await refresh(url.searchParams.has('refresh'))
       if (req.method === 'GET' && path === '/api/handoff')
@@ -183,11 +202,12 @@ export async function serveStudio(
         return send(res, 200, {
           ...state,
           connection: account?.version ?? 0,
-          promptLogin: account?.prompt ?? false,
+          promptLogin: false,
           playtest: !!game,
           designSupported: api?.designSupported ?? false,
           origin: api?.apiOrigin ?? null,
           workspace: api?.organizationId,
+          workspaceName: api?.workspaceName,
         })
       }
       if (req.method === 'GET' && path === '/api/portrait') {
@@ -212,17 +232,6 @@ export async function serveStudio(
     }
     if (req.method !== 'POST') return send(res, 404, { error: 'Unknown route.' })
     const data = await body(req, upload)
-    if (path === '/api/account' && account) {
-      const cancel = () => {
-        if (!res.writableEnded) account.cancel()
-      }
-      res.once('close', cancel)
-      try {
-        return send(res, 200, await account.request(data.action, data.workspace))
-      } finally {
-        res.off('close', cancel)
-      }
-    }
     if (path === '/api/stop-round') {
       const id = str(data.requestId, 'request id', 64)
       if (!cancelledRounds.has(id)) {
@@ -253,9 +262,23 @@ export async function serveStudio(
           'Unknown dialogue line.',
         )
       if (path === '/api/handoff') return send(res, 200, await requestAgent(store, state.revision, data.action))
-      if (path === '/api/playtest') {
+      if (path === '/api/playtest' || path === '/api/export-game') {
         check(game, 'No playtest prepared. Ask the agent for a game copy.')
         const html = await playtest(store, state.revision, game)
+        if (path === '/api/export-game') {
+          // Carry the sandbox into the downloaded copy. Game markup belongs
+          // only to the opaque child origin, even when opened from disk.
+          const doc = html
+            .replaceAll('&', '&amp;')
+            .replaceAll('"', '&quot;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+          const policy =
+            "default-src 'none'; frame-src 'self' about:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+          const copy = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>Aniwaffle · Playtest</title><style>body{margin:0;background:#111}iframe{display:block;width:100vw;height:100vh;border:0}</style><iframe title="Playtest" sandbox="allow-scripts allow-pointer-lock" allow="autoplay; fullscreen" referrerpolicy="no-referrer" srcdoc="${doc}"></iframe>`
+          res.setHeader('Content-Disposition', 'attachment; filename="playtest.html"')
+          return send(res, 200, Buffer.from(copy), 'application/octet-stream')
+        }
         const url = '/playtest/' + randomBytes(32).toString('hex')
         clear()
         pending = { path: url, html, timer: setTimeout(clear, 60000).unref() }
@@ -271,6 +294,7 @@ export async function serveStudio(
         const voiceId = data.voiceId === null ? '' : str(data.voiceId, 'voiceId', 256)
         return send(res, 200, await store.edit(state.revision, [{ id, voiceId }], true))
       }
+      if (path === '/api/language') return send(res, 200, await store.setLanguage(state.revision, data.language))
       if (path === '/api/script') {
         const id = str(data.id, 'id', 1024)
         check(typeof data.text === 'string', 'Enter dialogue text.')
@@ -324,8 +348,10 @@ export async function serveStudio(
     const version = account?.version
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy()
-      if (error instanceof StudioError && error.code === 'unauthorized' && account?.version === version)
-        account?.invalidate()
+      if (error instanceof StudioError && loginRejected(error.code) && account && account.version === version) {
+        account.invalidate()
+        clear()
+      }
       const status = error instanceof StudioError ? error.status : 400
       send(res, status && status >= 400 && status < 600 ? status : 500, {
         error: error instanceof Error ? error.message : 'Studio failed.',

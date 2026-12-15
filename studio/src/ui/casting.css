@@ -1,0 +1,159 @@
+.casting .hero .status {
+  display: inline-flex;
+  align-items: center;
+}
+.casting .hero .status svg {
+  margin: 0;
+}
+.casting .hero .status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.casting .audition .sectionHead {
+  justify-content: flex-start;
+}
+.casting .audition .sectionHead .sculpt {
+  color: var(--onBlue);
+  min-height: 36px;
+}
+.casting .audition > p {
+  margin: 8px 0 12px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.casting .candidate {
+  cursor: default;
+  gap: 12px;
+  padding: 11px 14px;
+}
+.casting .candidate .roundPlay {
+  background: var(--wash);
+  color: var(--tone);
+}
+.casting .candidate .roundPlay svg {
+  margin: 0;
+}
+.casting .candidate .assign,
+.casting .candidate .bound {
+  min-width: 120px;
+  flex: none;
+}
+.casting .candidate .bound {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 620;
+  border-radius: 9px;
+}
+.casting .manualVoice {
+  max-width: 100%;
+}
+.casting .manualVoice summary {
+  color: var(--dim);
+  cursor: pointer;
+  font-size: 12px;
+}
+.casting .manualVoice[open] {
+  flex-basis: 100%;
+}
+.casting .manualVoice[open] summary {
+  text-align: right;
+}
+.casting .manualVoice .voiceInput {
+  max-width: 440px;
+  margin-left: auto;
+}
+.casting .manualVoice .row {
+  max-width: 440px;
+  margin: 10px 0 0 auto;
+  font-size: 13px;
+}
+.casting .commit {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: 12px;
+  margin-top: 14px;
+}
+.casting .commit .into {
+  color: var(--blue);
+}
+.voiceDesign {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.voiceDesign label {
+  color: var(--ink);
+  font-weight: 600;
+}
+.voiceDesign textarea,
+.voiceDesign input {
+  min-width: 0;
+}
+.voiceDesign .clip {
+  --tone: var(--blue);
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--wash);
+}
+.voiceDesign .designActions {
+  margin-left: 0;
+  flex-wrap: wrap;
+  position: sticky;
+  bottom: 0;
+  padding-block: 8px;
+  background: var(--surface);
+  gap: 8px;
+}
+.voiceDesign .designActions .primary {
+  flex-grow: 1;
+}
+.voiceDesign .designCost {
+  flex-basis: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--sidebar);
+  overflow-wrap: anywhere;
+}
+.voiceDesign .designCost b {
+  color: var(--blue);
+}
+.voiceDesign .designActions .designBack {
+  margin-right: auto;
+}
+@media (max-width: 680px) {
+  .casting .audition .sectionHead h2 {
+    width: auto;
+  }
+  .casting .audition .sectionHead .tools {
+    flex-basis: 100%;
+  }
+  .casting .candidate {
+    gap: 8px;
+    padding: 10px;
+    flex-wrap: wrap;
+  }
+  .casting .candidate .assign,
+  .casting .candidate .bound {
+    min-width: 100px;
+    font-size: 12px;
+    margin-left: auto;
+  }
+  .casting .candidate .trackName {
+    flex-grow: 1;
+  }
+  .casting .candidate .auditionButton {
+    margin-left: 0;
+  }
+  .casting .candidate .wave {
+    flex-basis: 42px;
+  }
+}

@@ -34,7 +34,7 @@ export function planRound(state: Project, input: Input) {
     const id = oneOff?.id ?? voiceFor(state, line)
     check(id && !id.startsWith('local:'), 'Choose a workspace voice first.')
     const count = input.count === undefined ? 3 : input.count
-    check(typeof count === 'number' && Number.isInteger(count) && count >= 3 && count <= 5, 'Choose 3 to 5 takes.')
+    check(typeof count === 'number' && Number.isInteger(count) && count >= 2 && count <= 5, 'Choose 2 to 5 takes.')
     check(
       input.voices === undefined && (input.vary === undefined || typeof input.vary === 'boolean'),
       'Expected a pace option and the assigned voice.',

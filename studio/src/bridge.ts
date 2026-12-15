@@ -22,8 +22,13 @@ type Data = Record<string, unknown>
 export interface StudioApi {
   apiOrigin: string
   organizationId?: string
+  workspaceName?: string
   designSupported: boolean
   run: (command: Command, input: Data, output?: string) => Promise<Data>
+}
+
+export function loginRejected(code: string) {
+  return code === 'unauthorized' || code === 'not_logged_in' || code === 'invalid_login'
 }
 
 // Never build a shell command from dialogue. Only invoke the user's public CLI.
@@ -59,7 +64,7 @@ function invoke(
               code: 'cli_missing',
               status: 503,
               retryable: false,
-              message: 'Install @aniwaffle/cli and run aniwaffle login, or use Studio offline.',
+              message: 'Install @aniwaffle/cli and run aniwaffle login.',
             }),
           )
           return
@@ -75,10 +80,9 @@ function invoke(
               code: /^[a-z_0-9]{1,64}$/.test(code) ? code : 'cli_failed',
               status: 502,
               retryable: false,
-              message:
-                code === 'unauthorized'
-                  ? 'Run aniwaffle login and check your workspace.'
-                  : 'aniwaffle ' + command + ' failed. Check your CLI version, permissions and workspace.',
+              message: loginRejected(code)
+                ? 'Run aniwaffle login and check your workspace.'
+                : 'aniwaffle ' + command + ' failed. Check your CLI version, permissions and workspace.',
             }),
           )
         } catch {
@@ -156,7 +160,6 @@ export interface AccountOptions {
   config: string
   org?: string
   origin?: string
-  offline?: boolean
 }
 
 export class StudioAccount {
@@ -170,7 +173,7 @@ export class StudioAccount {
     this.api = api
   }
   get prompt() {
-    return !this.options.offline && !this.api
+    return !this.api
   }
   cancel() {
     this.pending?.abort()
@@ -189,6 +192,7 @@ export class StudioAccount {
         )
       const { apiOrigin, organizationId } = await identity(env, org, origin, signal)
       signal.throwIfAborted()
+      let workspaceName: string | undefined
       if (!organizationId || selected) {
         const data = await invoke(env, 'organizations list', ['--origin', apiOrigin], {}, signal)
         signal.throwIfAborted()
@@ -203,11 +207,13 @@ export class StudioAccount {
           this.available = { state: 'workspace', origin: apiOrigin, workspaces }
           return this.available
         }
-        check(this.available?.origin === apiOrigin && workspaces.some((o) => o.id === selected), 'Workspace changed.')
+        const workspace = workspaces.find((o) => o.id === selected)
+        check(this.available?.origin === apiOrigin && workspace, 'Workspace changed.')
+        workspaceName = workspace.name
       }
       const api = await workspaceApi(env, apiOrigin, selected || organizationId)
       signal.throwIfAborted()
-      this.api = api
+      this.api = { ...api, workspaceName }
       this.version++
       this.available = undefined
     }
@@ -219,8 +225,8 @@ export class StudioAccount {
     } catch (error) {
       if (error instanceof StudioError) {
         if (error.code === 'cli_missing') return { state: 'missing' }
-        if (error.code === 'unauthorized' || error.code === 'not_logged_in') return { state: 'signedOut' }
         if (error.code === 'invalid_login') return { state: 'invalidLogin' }
+        if (loginRejected(error.code)) return { state: 'signedOut' }
       }
       if (error instanceof Error && error.message.includes('needs tts generate')) return { state: 'unsupported' }
       return { state: 'error' }

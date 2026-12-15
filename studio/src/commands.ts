@@ -30,7 +30,8 @@ const inputs: Record<string, string[]> = {
   account: [],
   scan: [],
   check: [],
-  init: ['version', 'mode', 'project', 'cast', 'lines'],
+  init: ['version', 'mode', 'project', 'cast', 'lines', 'sourceLanguage'],
+  language: ['language', 'revision'],
   cast: ['revision', 'role', 'voiceId', 'label', 'preview'],
   keep: ['revision', 'id', 'path'],
   favorite: ['id', 'take', 'role', 'voice', 'enabled', 'revision'],
@@ -76,8 +77,7 @@ async function session(file: string, stop = false) {
   return {
     ...((await response.json()) as {
       pid: number
-      redub?: boolean
-      promptLogin?: boolean
+      requiresLogin?: boolean
       origin: string | null
       workspace?: string
       playtest?: boolean
@@ -99,7 +99,7 @@ async function background(root: string, options: Options) {
     '--json',
     '--no-open',
     ...(options.playtest ? ['--playtest'] : []),
-    ...(api ? ['--online'] : account.offline ? ['--offline'] : []),
+    ...(api ? ['--online'] : []),
     ...(origin ? ['--origin', origin] : []),
     ...(org ? ['--org', org] : []),
   ]
@@ -146,12 +146,11 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
     const existing = await session(file)
     if (existing) {
       check(
-        existing.redub,
+        existing.requiresLogin === true,
         'A previous version of Studio is running. Save open edits, then run studio.mjs stop for this game and start again.',
       )
       check(
         !!existing.playtest === !!opts.playtest &&
-          (existing.origin ? !opts.account.offline : !!existing.promptLogin !== !!opts.account.offline) &&
           (!opts.api || (existing.origin === opts.api.apiOrigin && existing.workspace === opts.api.organizationId)) &&
           (!opts.account.org || existing.workspace === opts.account.org) &&
           (!opts.account.origin || existing.origin === opts.account.origin),
@@ -209,6 +208,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
   if (command === 'reply') return reply(store, body)
   if (command === 'init') return store.init(body)
   if (command === 'cast') return store.castVoice(body)
+  if (command === 'language') return store.setLanguage(body.revision, body.language)
   if (command === 'edit') return store.edit(body.revision, body.changes)
   if (command === 'discover') return discover(store)
   if (command === 'map') return mapScript(store, body)

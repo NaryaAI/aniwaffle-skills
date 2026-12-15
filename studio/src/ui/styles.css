@@ -1067,7 +1067,7 @@ time {
   border-radius: 5px;
   color: var(--blue);
 }
-dialog {
+.workspacePage {
   background: var(--surface);
   color: var(--ink);
   padding: 0;
@@ -1078,17 +1078,14 @@ dialog {
   margin: auto;
   box-shadow: 0 20px 60px #18294740;
 }
-dialog::backdrop {
-  background: #0a143673;
-  backdrop-filter: blur(4px);
-}
+
 .dialogBox {
   padding: 21px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
-dialog p,
+.workspacePage p,
 .reviewLine {
   font-size: 14px;
   line-height: 1.7;
@@ -1564,7 +1561,7 @@ dialog p,
   }
 }
 
-html[data-view='inline'] dialog {
+html[data-view='inline'] .workspacePage {
   zoom: calc(1 / var(--fit, 1));
   max-width: 94%;
 }
@@ -1787,7 +1784,7 @@ footer {
 .warning,
 [role='alert'],
 .prior,
-dialog,
+.workspacePage,
 .reviewLine {
   overflow-wrap: anywhere;
 }
@@ -1858,9 +1855,9 @@ dialog,
   flex: 1;
 }
 .voiceInput input,
-dialog input:not([type='range']),
-dialog select,
-dialog textarea {
+.workspacePage input:not([type='range']),
+.workspacePage select,
+.workspacePage textarea {
   background: var(--sidebar);
   border: 1px solid var(--border2);
   border-radius: 8px;
@@ -1982,10 +1979,10 @@ dialog textarea {
   justify-content: space-between;
   flex-wrap: wrap;
 }
-dialog {
+.workspacePage {
   width: 510px;
 }
-dialog:has(.gameFrame) {
+.workspacePage:has(.gameFrame) {
   width: min(96%, 1150px);
 }
 .gameFrame {
@@ -1996,26 +1993,26 @@ dialog:has(.gameFrame) {
   flex: none;
   background: #111829;
 }
-dialog button:not(.primary, .play, .link) {
+.workspacePage button:not(.primary, .play, .link) {
   background: var(--sidebar);
   border-radius: 7px;
   padding: 8px 10px;
   border: 1px solid var(--border2);
 }
-dialog .tools {
+.workspacePage .tools {
   flex-wrap: wrap;
   justify-content: flex-end;
   margin-left: 0;
 }
-dialog label,
-dialog small {
+.workspacePage label,
+.workspacePage small {
   color: var(--dim);
 }
-dialog textarea {
+.workspacePage textarea {
   min-height: 72px;
   resize: vertical;
 }
-dialog pre,
+.workspacePage pre,
 .agentAnswer,
 .decision {
   background: var(--sidebar);
@@ -2027,7 +2024,7 @@ dialog pre,
   border-radius: 9px;
   overflow-wrap: anywhere;
 }
-dialog .clip {
+.workspacePage .clip {
   --tone: var(--blue);
 }
 .queue {
@@ -2197,12 +2194,6 @@ dialog .clip {
     margin-left: auto;
   }
 }
-.loginEntry {
-  color: var(--blue);
-  border-color: var(--edge);
-  padding: 0 12px;
-  height: 34px;
-}
 .account {
   display: flex;
   flex-direction: column;
@@ -2240,18 +2231,6 @@ dialog .clip {
   border-radius: 9px;
   background: var(--wash);
 }
-.localChoice {
-  border-top: 1px solid var(--stroke);
-  padding: 16px 0 6px;
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  flex-direction: column;
-  text-align: center;
-}
-.localChoice button {
-  color: var(--dim);
-}
 .accountPending {
   display: flex;
   align-items: center;
@@ -2274,47 +2253,6 @@ dialog .clip {
 }
 .workspaceChoice:hover {
   color: var(--blue);
-}
-.offline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  font-size: 12px;
-}
-@media (max-width: 1120px) {
-  header:has(.loginEntry) .brand b {
-    display: none;
-  }
-}
-@media (max-width: 960px) {
-  header .loginEntry svg,
-  header:has(.loginEntry) .brand strong {
-    display: none;
-  }
-  .loginEntry {
-    height: 29px;
-    padding: 0 7px;
-    font-size: 12px;
-  }
-}
-@media (max-width: 770px) {
-  header:has(.loginEntry) .brand b,
-  header:has(.loginEntry) .gameBtn svg {
-    display: none !important;
-  }
-}
-@media (max-width: 400px) {
-  header:has(.loginEntry) .themes {
-    gap: 0;
-  }
-  header:has(.loginEntry) .themes button {
-    width: 19px;
-  }
-  header:has(.loginEntry) .tools {
-    gap: 4px;
-  }
 }
 .screen {
   grid-template-columns: minmax(0, 1fr);
@@ -2531,7 +2469,7 @@ dialog .clip {
 .roundDialog .takeCount {
   min-width: 35px;
 }
-dialog .roundDialog .takeCount[aria-pressed='true'] {
+.workspacePage .roundDialog .takeCount[aria-pressed='true'] {
   background: var(--soft);
   border-color: var(--edge);
   color: var(--blue);

@@ -111,6 +111,7 @@ export function Track({ track, id, path, t, onReady, onInteract, children, onSta
       />
       <button
         className={scene ? 'play scenePlay' : 'play'}
+        data-playing={playing}
         aria-pressed={scene ? playing : undefined}
         data-play={track}
         disabled={!src || failed}

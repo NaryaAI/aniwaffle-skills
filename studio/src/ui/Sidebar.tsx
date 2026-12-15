@@ -166,7 +166,11 @@ export function Library({
                     {actors && (
                       <span className={member?.voiceId ? '' : 'empty'}>
                         {(member?.voiceId || group.lines.some((l) => l.path)) && <Icon name="sound" />}
-                        {casting && member?.voiceId ? member.label || member.voiceId : t(soundStatus(group.lines))}
+                        {casting
+                          ? member?.voiceId
+                            ? member.label || member.voiceId
+                            : t('noDefault')
+                          : t(soundStatus(group.lines))}
                       </span>
                     )}
                   </span>
@@ -204,9 +208,9 @@ export function Library({
         })}
       </div>
       {state.origin && (
-        <div className="offline" title={state.origin || t('setupNote')}>
-          <Icon name="plug" />
-          {t('connected')} · {state.workspace}
+        <div className="sessionLabel" title={state.workspace}>
+          <i />
+          {state.workspaceName || t('connected')}
         </div>
       )}
     </aside>

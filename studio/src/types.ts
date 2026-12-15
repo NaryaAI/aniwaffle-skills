@@ -57,6 +57,9 @@ export interface Choice {
 }
 
 export interface Project {
+  language?: string
+  sourceLanguage?: string
+  languages?: string[]
   project: string
   source: 'manifest' | 'scan'
   mode: 'files' | 'packed'
@@ -70,11 +73,17 @@ export type AccountStatus =
   | { state: 'missing' | 'signedOut' | 'unsupported' | 'error' | 'invalidLogin' }
   | { state: 'workspace'; origin: string; workspaces: { id: string; name: string }[] }
   | { state: 'ready'; origin: string; workspace: string }
+export interface LoginState {
+  promptLogin: true
+  origin: null
+  connection: number
+}
 export interface StudioState extends Project {
   promptLogin?: boolean
   connection?: number
   origin: string | null
   workspace?: string
+  workspaceName?: string
   designSupported?: boolean
   playtest?: boolean
   demo?: boolean

@@ -9,16 +9,16 @@ For “help me dub this game”, prepare the project and open Studio in the curr
 
 ## Start from the installed skill
 
-Resolve `STUDIO` to **scripts/studio.mjs beside this SKILL.md** and `GAME` to the project root. Use absolute paths and Node.js 20.3 or newer. The local editor ships with the skill. Offline review needs no package install, account or second agent.
+Resolve `STUDIO` to **scripts/studio.mjs beside this SKILL.md** and `GAME` to the project root. Use absolute paths and Node.js 20.3 or newer. The local editor ships with the skill. The editor requires an Aniwaffle sign-in and workspace. Use the creator’s normal home directory and CLI environment. Never populate a project with sample takes or synthetic sign-in data.
 
 If asked to start over, prepare a separate local copy from the **current** game sources and assets, including relevant uncommitted edits. Exclude old `.aniwaffle/` data, captures and extraction caches. Point `GAME` at the copy before starting Studio. Leave the previous project intact.
 
 ## Check sign-in first
 
-Before a long extraction, run `node "$STUDIO" account --json` on the creator’s machine unless they asked to work offline. This checks the official CLI and returns `data.state` without opening a browser or generating speech. Never request a password, token, authorization code or private Studio URL in chat.
+Before a long extraction, run `node "$STUDIO" account --json` on the creator’s machine. This checks the official CLI and returns `data.state` without opening a browser or generating speech. Never request a password, token, authorization code or private Studio URL in chat.
 
 - For `ready`, reuse the signed-in workspace. For `missing`, `signedOut` or `workspace`, tell the creator right away that they can install the official CLI, sign in or select a workspace in Studio. Start Studio promptly with `node "$STUDIO" start --dir "$GAME" --json`. For an inline playtest request, prepare the [web adapter](references/projects.md) before starting with `--playtest`. The creator clicks **Install CLI and sign in** or **Sign in to Aniwaffle** and approves access in their browser. Studio installs only on request, under `~/.aniwaffle-voice-studio/cli`. The chosen workspace is local to this session. The catalog loads automatically. No restart is needed.
-- For unavailable, outdated or invalid login states, show the recovery action in Studio. Check `node "$STUDIO" doctor --json` for command support. Keep local review accessible. Use **Continue offline** when the creator chooses it, or `start --offline` for an explicit local-only request. Never silently start offline. The header lets them reconnect.
+- If asked to sign in, use the official CLI login on the same machine and let the creator authorize it in the browser. Return to Studio and recheck. For unavailable, outdated or invalid login states, check `node "$STUDIO" doctor --json` and help the creator update or reconnect. The editor remains locked until sign-in and workspace selection succeed.
 - Keep mapping while they authorize. Check `node "$STUDIO" status --dir "$GAME" --json` for the running session’s workspace before assisted generation. A standalone `account` check may still ask for a workspace because Studio leaves the global default alone. Use `--org WORKSPACE_ID` to pin an approved workspace. Reserve `--online` for automation requiring an already configured CLI. Confirm scope and possible credit use before sending dialogue on the creator’s behalf.
 
 ## Prepare and open the project
@@ -30,12 +30,13 @@ Before a long extraction, run `node "$STUDIO" account --json` on the creator’s
 5. Run `node "$STUDIO" check --dir "$GAME" --json`. Inspect `data.sceneReview` even on success. If empty, revisit the script. If incomplete, trace `missingIds`, attach verified visuals with `edit` and recheck. A linked file still needs playback verification. Keep Studio usable if capture is blocked. Report mapped versus known cues, original audio, roles, motion, stills and remaining gaps with reasons.
 6. If Studio is not already open, run `node "$STUDIO" start --dir "$GAME" --json` on the **creator’s machine**. It opens the browser and returns immediately. If an older version is running, let the creator save open edits before using `stop` and restarting. Use `--no-open` for headless runs, `status` for the private link and `stop` to close. Never publish the link or bind beyond loopback. If working remotely, give local launch instructions.
 
-For interactive game testing, follow [playtest and reply instructions](references/projects.md). For games without an inline adapter use **Review** to request an isolated test copy or preview of changes. Read requests with `wait --json` and answer with `reply`. A request never authorizes writing to originals.
+For interactive game testing, follow [playtest and reply instructions](references/projects.md). For games without an inline adapter use **Selected audio** to request an isolated test copy or preview of changes. Read requests with `wait --json` and answer with `reply`. A request never authorizes writing to originals.
 
 ## Dub a line or cast a character
 
-- Start in **Dialogue**. Click the scene to hear the original or chosen take. Pick an available script language or edit the line. **Re-dub line** opens the voice picker directly. Silent lines use **Add voice**. Enter text first if missing. Saving changes only the Studio script.
-- Choose a workspace voice for one take or 3–5 variations without changing defaults. Offline, add a matching audition from the same dialog or use **Import audio**. Compare recordings with the picture, star favorites and **Choose** a take to add it to **Review**. A favorite stays local and does not select a take.
+- In **Dialogue**, select the **Dub language** and a line. Play the current track with the scene. Edit the words in the field beside the picture. Saving changes only the Studio script. A missing translation starts blank.
+- Pick a workspace voice and 1–5 takes (default 3). **Generate** shows an inline confirmation with usage. Confirmation also saves edits to this line. For an existing recording, use **Import recording** in **Audio tracks**.
+- Play any track with the scene. A star saves a favorite. **Choose** switches the current audio, plays it in context and adds it to **Selected audio**. All earlier recordings stay in the project. For supported web games, play the result or use **Download playable copy**.
 - Optionally use **Character voices → Compare voices** to audition 3–5 voices on one saved line. Setting a default affects future generations only. Offer Voice Design only if `doctor` reports `design` and the workspace supports it.
 - For assisted generation use the [casting and batch commands](references/casting.md). Preview `round` or `batch` before committing. Confirm the exact text, workspace, voices or speeds, reuse, paid calls and submitted character count before spending. Check partial results before retrying. Never auto-select.
 
@@ -48,6 +49,7 @@ Paths are relative to the game root, even for extracted clips. Keep one stable I
   "version": 1,
   "project": "Night Train",
   "mode": "files",
+  "sourceLanguage": "ja",
   "cast": [{"role": "Mio", "portrait": "images/mio.webp"}],
   "lines": [
     {
@@ -59,10 +61,7 @@ Paths are relative to the game root, even for extracted clips. Keep one stable I
       "source": "story/01.json#intro",
       "visual": {"kind": "animation", "path": ".aniwaffle/scenes/intro.webm"},
       "text": "終電、待っててよ！",
-      "translations": {"ja": "終電、待っててよ！", "en": "Hold that train!"},
-      "takes": [
-        {"path": ".aniwaffle/imports/intro-en.wav", "label": "English", "text": "Hold that train!"}
-      ]
+      "translations": {"ja": "終電、待っててよ！", "en": "Hold that train!"}
     }
   ]
 }
@@ -75,15 +74,16 @@ Use `id` and `path` per line. Use `"path": null` with nonempty `text` for the fi
 Run these examples from the game root, or pass `--dir "$GAME"`. Local commands accept flags or JSON and never wait for stdin.
 
 - Read `node "$STUDIO" list -f query=Mio -f limit=20 --json`. Continue with `-f offset=...` using `nextOffset`. For one cue use `-f id=station.intro`. Check `choices` to see what the creator selected. Use `--input` with JSON strings for numeric-looking IDs. Never parse the human table.
+- Inspect `sourceLanguage`, `language` and `languages` in the list result. Select an available dub with `node "$STUDIO" language --input '{"language":"en","revision":"REVISION"}' --json`. This switches the open project too. Reread before editing. Each language keeps its own script edits, cast assignments, recordings, favorites and choices. The scene and original audio are shared.
 - Prefer `node "$STUDIO" edit --input @edits.json --json` to rewriting files. Use the revision just read. One call can change up to 500 cues atomically. For example, `{"revision":"REVISION","changes":[{"id":"station.intro","role":"Mio","scene":"Platform","text":"終電、待っててよ！"},{"id":"station.win","take":{"path":".aniwaffle/imports/win.wav","label":"Second read"}}]}`. A take is appended. Use the returned revision for the next operation. Reconcile conflicts rather than overwriting concurrent edits.
 - For direction or emotion edits, change only the relevant manifest text. Preserve dialogue words unless asked to rewrite. Use the companion `aniwaffle` scripting reference if available. Reread the latest file before editing. Do not silently replace an approved take after a script edit.
-- For an existing recording, use the offline path. The creator can drag a local file onto the recording desk or choose **Import audio**. From the terminal, run `node "$STUDIO" import --input '{"id":"station.intro","file":"/path/to/actor.wav","revision":"REVISION","text":"終電、待っててよ！"}' --json`. This copies one recording into the project without sending it to Aniwaffle or replacing the original. The input file is resolved from the terminal's working directory. Keep the returned `take.path` and `revision` for review. Never synthesize a stand-in for an imported performance unless requested.
+- For an existing recording, the creator can drag a local file onto the recording desk or choose **Import recording**. From the terminal, run `node "$STUDIO" import --input '{"id":"station.intro","file":"/path/to/actor.wav","revision":"REVISION","text":"終電、待っててよ！"}' --json`. This copies one recording into the project without sending it to Aniwaffle or replacing the original. The input file is resolved from the terminal's working directory. Keep the returned `take.path` and `revision` for review. Never synthesize a stand-in for an imported performance unless requested.
 - Use the Studio catalog. For direct commands, use the CLI on PATH or Studio’s private `~/.aniwaffle-voice-studio/cli/node_modules/.bin/aniwaffle` and pin the session workspace. Voice Design is optional. Check `aniwaffle voices design-capabilities --input '{}' --json` before offering it. If unavailable keep existing voice playback and selection working.
 - To generate one approved line use `node "$STUDIO" generate --org WORKSPACE_ID --input '{"id":"station.intro","voiceId":"VOICE_ID","revision":"REVISION","confirm":true}' --json`. Omit `voiceId` to use `effectiveVoiceId` from `list`. The text defaults to the manifest. A draft preview accepts `draftId` instead of `voiceId` and up to 80 characters. A successful result adds a take without selecting it. Do not automatically retry an ambiguous billed failure. Check existing takes first.
 - When asked to choose a take, read the latest `revision` and pass the exact take path to `node "$STUDIO" choose --input '{"id":"station.intro","take":"PATH","revision":"REVISION"}' --json`. Use JSON null to clear. On a revision conflict, reread and reconcile the user's changes. Do not blindly retry.
 
 ## Apply reviewed choices
 
-Read `choices` from `list --json` or the verified response to `wait --json`. Raw selection files can include old non-dialogue rows that must remain untouched. Tell the creator which paths, shared references or subtitle differences are affected. Choosing a take is not permission to overwrite originals. For ordinary files verify the target codec, sample rate, channels and engine constraints. Convert mismatched takes into separate files and audition them before applying. Preview `node "$STUDIO" apply --json`. After approval pass the returned fingerprint via `-f confirm=HASH`. Verify the game loads the correct clips. `node "$STUDIO" undo --json` previews restoration of the last batch and also requires its own confirmation hash.
+Verify the active dub language and target game locale. Read `choices` from `list --json` or the verified response to `wait --json`. Raw selection files can include old non-dialogue rows that must remain untouched. Tell the creator which paths, shared references or subtitle differences are affected. Choosing a take is not permission to overwrite originals. For ordinary files verify the target codec, sample rate, channels and engine constraints. Convert mismatched takes into separate files and audition them before applying. Preview `node "$STUDIO" apply --json`. After approval pass the returned fingerprint via `-f confirm=HASH`. Verify the game loads the correct clips. `node "$STUDIO" undo --json` previews restoration of the last batch and also requires its own confirmation hash.
 
 For cues with no original, implement the engine’s voice link in a separate copy after approval. Verify timing and any requested subtitle changes. For packed audio, inspect the live loader and index before extracting. Save deterministic, project-specific helpers under `.aniwaffle/` when useful. Inspect existing scripts before running them. Validate offsets, lengths, hashes, cue order, subtitles and old or unused packs. Extract clips into `.aniwaffle/extracted/`. Never treat an empty scan as proof there is no dialogue. For approved replacements, verify original and take SHA-256 against the selection. Rebuild in a separate output directory first. Update indexes and cache references, check untouched cues byte-for-byte, run the game's local verifier and report any untested playback. Keep originals recoverable. Do not deploy or publish as part of this workflow.
