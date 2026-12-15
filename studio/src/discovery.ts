@@ -95,6 +95,8 @@ function table(raw: string, separator: string) {
   return rows
 }
 
+// Keep a dictionary key separate from game data, even if the chosen ID column is absent.
+const dictionaryKey = Symbol('dictionaryKey')
 function readRows(body: Input, raw: string, file: string) {
   const format = extname(file).toLowerCase()
   check(format === '.json' || body.rows === undefined, 'Only JSON accepts a rows path.')
@@ -134,7 +136,10 @@ function readRows(body: Input, raw: string, file: string) {
   if (items && typeof items === 'object' && !Array.isArray(items)) {
     const entries = Object.entries(items)
     check(entries.length <= 10000, 'Split scripts over 10000 cues.')
-    return entries.map(([id, item]) => (typeof item === 'string' ? { id, text: item } : { id, ...record(item) }))
+    return entries.map(([id, item]) => ({
+      [dictionaryKey]: id,
+      ...(typeof item === 'string' ? { text: item } : record(item)),
+    }))
   }
   return list(items, 'dialogue rows')
 }
@@ -162,7 +167,8 @@ export async function mapScript(store: StudioProject, body: Input) {
       typeof key !== 'number' || Number.isSafeInteger(key),
       source + ' · use quoted strings for large or non-integer cue IDs.',
     )
-    const id = typeof key === 'number' ? String(key) : key === '' || key == null ? source : key
+    const fallback = (row as { [dictionaryKey]?: string } | null)?.[dictionaryKey] ?? source
+    const id = typeof key === 'number' ? String(key) : key === '' || key == null ? fallback : key
     if (typeof value !== 'string' || !value.trim()) {
       warnings.push(source + ' · no literal text')
       continue

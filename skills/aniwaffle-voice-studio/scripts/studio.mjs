@@ -742,6 +742,7 @@ function table(raw, separator) {
   }
   return rows;
 }
+var dictionaryKey = /* @__PURE__ */ Symbol("dictionaryKey");
 function readRows(body2, raw, file) {
   const format = extname2(file).toLowerCase();
   check(format === ".json" || body2.rows === void 0, "Only JSON accepts a rows path.");
@@ -775,7 +776,10 @@ function readRows(body2, raw, file) {
   if (items && typeof items === "object" && !Array.isArray(items)) {
     const entries = Object.entries(items);
     check(entries.length <= 1e4, "Split scripts over 10000 cues.");
-    return entries.map(([id, item]) => typeof item === "string" ? { id, text: item } : { id, ...record(item) });
+    return entries.map(([id, item]) => ({
+      [dictionaryKey]: id,
+      ...typeof item === "string" ? { text: item } : record(item)
+    }));
   }
   return list(items, "dialogue rows");
 }
@@ -800,7 +804,8 @@ async function mapScript(store, body2) {
       typeof key !== "number" || Number.isSafeInteger(key),
       source + " · use quoted strings for large or non-integer cue IDs."
     );
-    const id = typeof key === "number" ? String(key) : key === "" || key == null ? source : key;
+    const fallback = row?.[dictionaryKey] ?? source;
+    const id = typeof key === "number" ? String(key) : key === "" || key == null ? fallback : key;
     if (typeof value !== "string" || !value.trim()) {
       warnings.push(source + " · no literal text");
       continue;

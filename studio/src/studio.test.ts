@@ -680,6 +680,28 @@ describe('cross-project preparation', () => {
     expect(warnings).toEqual([expect.stringContaining('skipped sfx'), expect.stringContaining('skipped music')])
     expect(await store.init(plan)).toMatchObject({ lines: 2 })
   })
+  it('keeps dictionary IDs when a chosen field is missing or empty', async () => {
+    await writeFile(
+      join(dir, 'dictionary.json'),
+      JSON.stringify({
+        intro: { id: null, text: 'Hello' },
+        outro: { id: '', text: 'Bye' },
+        wave: { event: 'wave-1', text: 'Hi' },
+      }),
+    )
+    for (const key of ['id', 'event']) {
+      const result = await call([
+        'map',
+        '--input',
+        JSON.stringify({ file: 'dictionary.json', rows: '', fields: { id: key } }),
+      ])
+      expect(result.data.plan.lines).toMatchObject([
+        { id: 'intro' },
+        { id: 'outro' },
+        { id: key === 'event' ? 'wave-1' : 'wave' },
+      ])
+    }
+  })
   it('reads Yarn nodes as literal dialogue and leaves commands and choices out', async () => {
     await writeFile(
       join(dir, 'story.yarn'),
