@@ -8,7 +8,7 @@ Official [Agent Skills](https://agentskills.io) for [Aniwaffle](https://aniwaffl
 
 Unified Aniwaffle Text to Speech skill covering:
 
-- **Expressive script writing & tagging** ([`references/scripting.md`](skills/aniwaffle/references/scripting.md)): complete Waffle tag vocabulary (emotions, whispering/shouting delivery, human sounds/interjections, stereo positioning), nesting & validation rules, punctuation craft, Japanese & English examples, and pre-output checks.
+- **Expressive script writing & tagging** ([`references/scripting.md`](skills/aniwaffle/references/scripting.md)): complete Aniwaffle tag vocabulary (emotions, whispering/shouting delivery, human sounds/interjections, stereo positioning), nesting & validation rules, punctuation craft, Japanese & English examples, and pre-output checks.
 - **CLI usage**: installing `@aniwaffle/cli`, signing in, listing voices, and generating audio files from scripts.
 - **API integration**: HTTP `POST /v1/tts`, WebSocket `/v1/tts/stream`, long-form jobs, Waffle Stereo PCM, and OpenAI-compatible speech.
 
@@ -46,7 +46,7 @@ Voice Design requires support from both the CLI and workspace. See [SKILL.md](sk
 Attach three screenshots in Codex and write one line for each. For example
 
 ```text
-$aniwaffle-remotion Make a 15s demo with Waffle.
+$aniwaffle-remotion Make a 15s demo with Aniwaffle.
 1. Describe the voice you want to hear.
 2. Pick a pitch and set the pace.
 3. Listen to three takes and save your favorite.
@@ -56,7 +56,7 @@ The skill times the cuts to the actual recordings and exports a 1080p MP4, burne
 
 For Japanese narration with English subtitles, attach Japanese screenshots and ask for **「日本語の画面と Maki のナレーションで、下に英語字幕を入れて」**. You can edit the translation without recording the voice again.
 
-Use Node.js 22.18+, npm, FFmpeg and ffprobe. New speech uses Aniwaffle credits. Re-rendering with matching local Waffle recordings needs no API key. See the [input example and render commands](skills/aniwaffle-remotion/SKILL.md).
+Use Node.js 22.18+, npm, FFmpeg and ffprobe. New speech uses Aniwaffle credits. Re-rendering with matching local Aniwaffle recordings needs no API key. See the [input example and render commands](skills/aniwaffle-remotion/SKILL.md).
 
 ## Installation
 

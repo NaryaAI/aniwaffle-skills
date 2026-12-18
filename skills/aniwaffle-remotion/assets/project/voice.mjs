@@ -14,7 +14,7 @@ export function request(voice, text) {
 }
 
 export function wav(pcm) {
-  if (pcm.length < rate / 5 || pcm.length % 2) throw Error('Truncated or empty Waffle audio.');
+  if (pcm.length < rate / 5 || pcm.length % 2) throw Error('Truncated or empty Aniwaffle audio.');
   const header = Buffer.alloc(44);
   header.write('RIFF');
   header.writeUInt32LE(pcm.length + 36, 4);
@@ -33,7 +33,7 @@ export function wav(pcm) {
 
 export function measure(bytes) {
   const pcm = bytes.subarray(44);
-  if (!wav(pcm).subarray(0,44).equals(bytes.subarray(0,44))) throw Error('Invalid Waffle WAV.');
+  if (!wav(pcm).subarray(0,44).equals(bytes.subarray(0,44))) throw Error('Invalid Aniwaffle WAV.');
   let peak = 0;
   const envelope = [];
   for (let i=0; i<pcm.length; i+=2) {
@@ -42,7 +42,7 @@ export function measure(bytes) {
     const frame = Math.floor(i / 1600); // 800 samples per video frame at 30 fps
     envelope[frame] = Math.max(envelope[frame] ?? 0, sample);
   }
-  if (peak < 0.005) throw Error('Silent narration. Inspect the Waffle take.');
+  if (peak < 0.005) throw Error('Silent narration. Inspect the Aniwaffle take.');
   return {samples: pcm.length/2, seconds: pcm.length/(rate*2),
     envelope: envelope.map(n => Number((n/peak).toFixed(3)))};
 }
@@ -67,9 +67,9 @@ export async function voices(brief, synthesize = false, home = false) {
       if (!existsSync(path) || sha(bytes = readFileSync(path)) !== meta.sha256) {
         throw Error(`Line ${line} failed the cache integrity check. Restore the WAV and receipt together.`);
       }
-      console.log(`Line ${line} · local Waffle cache · SHA-256 verified`);
+      console.log(`Line ${line} · local Aniwaffle cache · SHA-256 verified`);
     } else {
-      if (!synthesize) throw Error(`Missing or stale Waffle take for line ${line}. Review the script before synthesis.`);
+      if (!synthesize) throw Error(`Missing or stale Aniwaffle take for line ${line}. Review the script before synthesis.`);
       const key = home ? parseEnv(readFileSync(join(homedir(),'.env'),'utf8')).ANIWAFFLE_API_KEY
         : process.env.ANIWAFFLE_API_KEY;
       if (!key?.trim()) throw Error('Missing ANIWAFFLE_API_KEY.');
@@ -77,20 +77,20 @@ export async function voices(brief, synthesize = false, home = false) {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
         headers: {'Content-Type':'application/json', Authorization: 'Bearer '+key.trim(),
           'Idempotency-Key': 'remotion-'+fingerprint}, body,
-      }).catch(() => {throw Error(`Waffle connection failed on line ${line}. No automatic retry.`);});
-      if (!response.ok) throw Error(`Waffle HTTP ${response.status} on line ${line}. Stopped without retrying.`);
+      }).catch(() => {throw Error(`Aniwaffle connection failed on line ${line}. No automatic retry.`);});
+      if (!response.ok) throw Error(`Aniwaffle HTTP ${response.status} on line ${line}. Stopped without retrying.`);
       const type = response.headers.get('content-type')?.replaceAll(' ','').toLowerCase();
       if (!type?.startsWith('audio/pcm;') || !type.split(';').includes('rate=24000') ||
-          !type.split(';').includes('channels=1')) throw Error('Unexpected Waffle response format.');
+          !type.split(';').includes('channels=1')) throw Error('Unexpected Aniwaffle response format.');
       bytes = wav(Buffer.from(await response.arrayBuffer()));
       const {samples} = measure(bytes);
       const ms = response.headers.get('x-audio-duration-ms');
-      if (ms && Math.abs(samples/24 - Number(ms)) > 2) throw Error('Waffle duration mismatch.');
+      if (ms && Math.abs(samples/24 - Number(ms)) > 2) throw Error('Aniwaffle duration mismatch.');
       mkdirSync('voices',{recursive:true});
       save(path,bytes);
       save(record,JSON.stringify({provider:'Aniwaffle /v1/tts', model:request(brief.voice,shot.text).model,
         voice: brief.voice, received: new Date().toISOString(), fingerprint, sha256: sha(bytes), samples},null,2)+'\n');
-      console.log(`Line ${line} · Waffle API · ${samples/rate}s received`);
+      console.log(`Line ${line} · Aniwaffle API · ${samples/rate}s received`);
     }
     const take = measure(bytes);
     takes.push({...take,file});

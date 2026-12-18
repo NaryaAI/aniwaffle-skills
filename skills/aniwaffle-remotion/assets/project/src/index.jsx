@@ -178,7 +178,7 @@ function Prompt({f,n,v,W}) {
         {typed<command.length && <div style={{background:blue,width:8,height:cmdFont}}/>}
       </div>
       <div style={{...pos(v?44:66,v?129:136),fontSize:ja?(v?43:53):v?48:55,letterSpacing:'-.05em',
-        fontWeight:660,opacity:ease(f,16,24)}}>{ja?'Waffleの声で15秒の紹介動画を作って。':'Make a 15s demo with Waffle.'}</div>
+        fontWeight:660,opacity:ease(f,16,24)}}>{ja?'Aniwaffleの声で15秒の紹介動画を作って。':'Make a 15s demo with Aniwaffle.'}</div>
       {film.shots.map((shot,i)=>{
         const p=pop(f-24-i*7), t=ease(f,55+i*10,68+i*10);
         const top=(v?235:229)+i*(v?205:103);
@@ -243,7 +243,7 @@ function Result({f,n,v,W,shot,frame}) {
         })}
       </div>
       <div style={{...pos(55,v?789:487,w-110),display:'flex',alignItems:'center',justifyContent:'space-between'}}>
-        <span style={{fontSize:ja&&v?36:v?46:39,fontWeight:760,letterSpacing:'-.04em'}}>{ja?'ナレーション　Waffle'+(film.voice==='builtin_voice_051'?' / Maki':''):'Waffle voiceover'}</span>
+        <span style={{fontSize:ja&&v?36:v?46:39,fontWeight:760,letterSpacing:'-.04em'}}>{ja?'ナレーション　Aniwaffle'+(film.voice==='builtin_voice_051'?' / Maki':''):'Aniwaffle voiceover'}</span>
         <span style={{...mono,fontSize:28,color:lime}}>{(frame/30).toFixed(2)} / 15.00</span>
       </div>
       <div style={pos(55,v?891:555)}><Wave w={w-110} h={v?122:72} frame={frame} shot={shot}/></div>

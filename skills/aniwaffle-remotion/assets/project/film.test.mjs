@@ -104,7 +104,7 @@ test('local cache, invalidation and API errors without network or real credentia
   assert.equal(mock.mock.callCount(),3);
   process.env.ANIWAFFLE_API_KEY='dummy-for-offline-test';
   mock.mock.mockImplementationOnce(async () => new Response('private detail',{status:429}));
-  await assert.rejects(voices(edit,true),{message:'Waffle HTTP 429 on line 2. Stopped without retrying.'});
+  await assert.rejects(voices(edit,true),{message:'Aniwaffle HTTP 429 on line 2. Stopped without retrying.'});
   assert.equal(mock.mock.callCount(),4);
   await voices(edit,true);
   assert.equal(mock.mock.callCount(),5);
