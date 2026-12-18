@@ -11,12 +11,13 @@
   "plugins": [
     {
       "name": "aniwaffle",
-      "description": "Aniwaffle Text to Speech and the standalone Aniwaffle Voice Studio for games and visual novels. Match scenes, edit dialogue, import audio and compare takes.",
+      "description": "Aniwaffle Text to Speech, Voice Studio for game dubbing and Remotion product shorts with Waffle narration and captions.",
       "source": "./",
       "strict": false,
       "skills": [
         "./skills/aniwaffle",
-        "./skills/aniwaffle-voice-studio"
+        "./skills/aniwaffle-voice-studio",
+        "./skills/aniwaffle-remotion"
       ]
     }
   ]

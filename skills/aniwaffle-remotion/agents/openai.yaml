@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aniwaffle Product Video"
+  short_description: "Turn three screenshots into a narrated Remotion product film"
+  default_prompt: "Use $aniwaffle-remotion to turn my three screenshots and lines into a captioned 15-second product video with Waffle narration."

@@ -41,6 +41,21 @@ Sign in to Aniwaffle and choose a workspace to enter Studio. Ask your coding age
 
 Voice Design requires support from both the CLI and workspace. See [SKILL.md](skills/aniwaffle-voice-studio/SKILL.md) for the manifest format, JSON commands and review workflow.
 
+### `aniwaffle-remotion` ([`skills/aniwaffle-remotion`](skills/aniwaffle-remotion))
+
+Attach three screenshots in Codex and write one line for each. For example
+
+```text
+$aniwaffle-remotion Make a 15s demo with Waffle.
+1. Describe the voice you want to hear.
+2. Pick a pitch and set the pace.
+3. Listen to three takes and save your favorite.
+```
+
+The skill times the cuts to the actual recordings and exports a 1080p MP4, burned-in captions, a matching SRT and the editable Remotion project. Ask for landscape, portrait or both. You can also add a locally generated backing track.
+
+Use Node.js 22.18+, npm, FFmpeg and ffprobe. New speech uses Aniwaffle credits. Re-rendering with matching local Waffle recordings needs no API key. See the [input example and render commands](skills/aniwaffle-remotion/SKILL.md).
+
 ## Installation
 
 ### Codex, Claude Code, Cursor, etc. (`npx skills`)
