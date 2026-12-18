@@ -54,6 +54,8 @@ $aniwaffle-remotion Make a 15s demo with Waffle.
 
 The skill times the cuts to the actual recordings and exports a 1080p MP4, burned-in captions, a matching SRT and the editable Remotion project. Ask for landscape, portrait or both. You can also add a locally generated backing track.
 
+For Japanese narration with English subtitles, attach Japanese screenshots and ask for **「日本語の画面と Maki のナレーションで、下に英語字幕を入れて」**. You can edit the translation without recording the voice again.
+
 Use Node.js 22.18+, npm, FFmpeg and ffprobe. New speech uses Aniwaffle credits. Re-rendering with matching local Waffle recordings needs no API key. See the [input example and render commands](skills/aniwaffle-remotion/SKILL.md).
 
 ## Installation

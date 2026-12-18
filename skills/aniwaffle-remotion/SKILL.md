@@ -1,6 +1,6 @@
 ---
 name: aniwaffle-remotion
-description: Turn three product screenshots and three short narration lines into a 15-second Remotion product demo with Waffle speech, burned-in captions, an SRT and an editable local project. Use for narrated walkthroughs and short feature reveals.
+description: Turn three product screenshots and three short narration lines into a 15-second Remotion product demo with Waffle speech, burned-in captions, an SRT and an editable local project. Use for narrated walkthroughs, bilingual Japanese and English demos and short feature reveals.
 ---
 
 # Aniwaffle product video
@@ -41,11 +41,29 @@ For ordinary demos, show the user's product directly. For a tutorial **about thi
 
 Set `"music": true` for the built-in synthesized backing track and interaction sounds. The track is generated locally and ducks during speech. Both options default to false.
 
+## Japanese narration with English subtitles
+
+For a Japanese demo, use Japanese product screenshots and set `"locale": "ja"`. This selects Japanese tutorial labels, a Japanese font and Maki (`builtin_voice_051`) as the default narrator. Set `voice` explicitly to use another voice. The renderer preserves the original images, so choose the correct product locale before capturing them.
+
+Use the requested Japanese script as each shot’s `text`. Write a concise English translation in `subtitle` when requested. Only `text` goes to Waffle. The lower caption and SRT both use `subtitle` when present. Omitting it displays the spoken script. Check proper names, counts and pauses by ear.
+
+```json
+{
+  "product": "Aniwaffle",
+  "locale": "ja",
+  "shots": [
+    {"image":"describe.png","title":"声のイメージ","text":"欲しい声を言葉で伝えます。","subtitle":"Describe the voice you want."},
+    {"image":"tune.png","title":"話す速さ","text":"少しゆっくり話すように調整します。","subtitle":"Slow the pace a little."},
+    {"image":"results.png","title":"試聴","text":"三つの候補から、好きな声を選びます。","subtitle":"Pick your favorite of the three voices."}
+  ]
+}
+```
+
 ## Record and render
 
 Review `brief.json`. For a rerender, keep `public/line-*.wav` and their matching `voices/line-*.json` receipts together. They can also be copied into a fresh project with the exact same lines, order, voice and model. Run `node voice.mjs --check` to verify the request fingerprints and WAV hashes locally. A receipt checks consistency, not authorship. Only reuse trusted Waffle takes.
 
-For missing or changed lines, obtain permission to send the copy and spend credits unless already authorized. The default voice is Poppy (`builtin_voice_053`), using Waffle Mono Flash at 24 kHz. In a separate process run `node voice.mjs --synthesize` with `ANIWAFFLE_API_KEY` available to that process only. If authorized to use the existing key in the user's home .env, run `node voice.mjs --synthesize --home-env`. Never source the file, echo the key, or put it in the project. Only the voice, plain text, format and model go to [Aniwaffle TTS](https://aniwaffle.com/docs/api-tts). There is no automatic retry. Resolve errors before retrying. An identical retry may return the service's previous result.
+For missing or changed lines, obtain permission to send the copy and spend credits unless already authorized. The English default is Poppy (`builtin_voice_053`). Both locales use Waffle Mono Flash at 24 kHz. In a separate process run `node voice.mjs --synthesize` with `ANIWAFFLE_API_KEY` available to that process only. If authorized to use the existing key in the user's home .env, run `node voice.mjs --synthesize --home-env`. Never source the file, echo the key, or put it in the project. Only the voice, plain text, format and model go to [Aniwaffle TTS](https://aniwaffle.com/docs/api-tts). There is no automatic retry. Resolve errors before retrying. An identical retry may return the service's previous result.
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
@@ -57,7 +75,7 @@ Use `npm run portrait` for a separate 1080 × 1920 layout and `out/vertical.mp4`
 
 The renderer needs no key. It measures PCM samples, rounds each line up to frames and reserves at least six frames before and eight after it. If the takes cannot fit, get shorter copy or shorter takes and rerun the voice step. Never trim a word. Edit `brief.json` for content or `src/index.jsx` for layout. Run `npm run studio` for interactive editing when requested. Regenerate `timeline.json` with `npm run check` after edits.
 
-By default the whole line is captioned for the duration of its WAV. For phrase cuts, listen to the take and add `phrases` to the shot in `brief.json` using [frame offset from the WAV start, text] pairs at 30 fps. For example, `[[0,"Try a lower pitch,"],[42,"then slow the pace."]]` fits the line “Try a lower pitch, then slow the pace.” only if the second phrase starts 1.4 seconds into that take. Start at zero, keep every word, and recheck offsets when changing the recording. Both the movie and SRT use these same cues.
+By default the caption spans its entire WAV. For phrase cuts, listen to the take and add `phrases` to the shot in `brief.json` using [frame offset from the WAV start, text] pairs at 30 fps. For example, `[[0,"Try a lower pitch,"],[42,"then slow the pace."]]` fits the line “Try a lower pitch, then slow the pace.” only if the second phrase starts 1.4 seconds into that take. Start at zero. Join all phrases to reproduce the subtitle exactly, or the script if there is no translation. For Japanese, phrases may join without spaces. Recheck the offsets against the audio after edits. Both the movie and SRT use these same cues.
 
 ## Review and deliver
 

@@ -14,7 +14,9 @@ export function checkBrief(input) {
   if (!Array.isArray(input?.shots) || input.shots.length !== 3) {
     throw Error('Supply exactly three shots, each with an image and text.');
   }
-  const voice = input.voice ?? 'builtin_voice_053';
+  const locale = input.locale ?? 'en';
+  if (!['en','ja'].includes(locale)) throw Error('Use en or ja as the interface locale.');
+  const voice = input.voice ?? (locale === 'ja' ? 'builtin_voice_051' : 'builtin_voice_053');
   if (typeof voice !== 'string' || !/^[a-z0-9_-]{1,100}$/i.test(voice) || /^awp_/i.test(voice)) {
     throw Error('Supply a voice ID, never an API key.');
   }
@@ -23,7 +25,8 @@ export function checkBrief(input) {
   const shots = input.shots.map((shot, i) => {
     if (typeof shot?.image !== 'string' || !shot.image) throw Error(`Missing image for shot ${i+1}.`);
     const text = label(shot.text, 116, `text for shot ${i+1}`);
-    const title = shot.title ?? ['Discover', 'Explore', 'Create'][i];
+    const subtitle = shot.subtitle === undefined ? undefined : label(shot.subtitle, 130, 'subtitle');
+    const title = shot.title ?? (locale === 'ja' ? ['はじめに','使い方','完成'] : ['Discover','Explore','Create'])[i];
     if (typeof title !== 'string' || title.split('\n').length > 2) throw Error('Use one or two title lines.');
     const lines = title.split('\n').map(line => label(line, 22, 'title'));
     const {crop, focus, via} = shot;
@@ -38,13 +41,13 @@ export function checkBrief(input) {
         phrases.some((pair,k) => !Array.isArray(pair) || pair.length !== 2 ||
           !Number.isInteger(pair[0]) || (k ? pair[0] <= phrases[k-1][0] : pair[0] !== 0) ||
           typeof pair[1] !== 'string' || !pair[1].trim()) ||
-        phrases.map(pair => pair[1]).join(' ') !== text)) {
-      throw Error('Use increasing frame offsets starting at zero. Phrases must reproduce the spoken line.');
+        ![' ', ''].some(separator => phrases.map(pair => pair[1]).join(separator) === (subtitle ?? text)))) {
+      throw Error('Use increasing frame offsets starting at zero. Phrases must reproduce the subtitle or, when absent, the spoken line.');
     }
-    return {text, image: shot.image, title: lines.join('\n'), crop, focus, via, phrases};
+    return {text, subtitle, image: shot.image, title: lines.join('\n'), crop, focus, via, phrases};
   });
   if (input.logo !== undefined && typeof input.logo !== 'string') throw Error('Invalid logo.');
-  return {product, feature, voice, logo: input.logo, shots,
+  return {product, feature, voice, locale, logo: input.logo, shots,
     showPrompt: input.showPrompt === true, music: input.music === true};
 }
 

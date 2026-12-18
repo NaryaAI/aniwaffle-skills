@@ -93,6 +93,10 @@ test('local cache, invalidation and API errors without network or real credentia
   assert.ok(!readFileSync('voices/line-1.json','utf8').includes(process.env.ANIWAFFLE_API_KEY));
   delete process.env.ANIWAFFLE_API_KEY;
   await voices(brief,true);
+  const translated=structuredClone(brief);
+  translated.shots[0].subtitle='開きます。';
+  await voices(checkBrief(translated),true);
+  assert.equal(mock.mock.callCount(),3);
   await assert.rejects(voices({...brief,voice:'different'}),/stale/);
   const edit=structuredClone(brief);
   edit.shots[1].text='Edit.';
@@ -142,4 +146,32 @@ test('local music is a repeatable stereo 48 kHz track with the full picture dura
   assert.equal(music.length,44+48000*15*4);
   assert.ok(music.subarray(44).some(byte=>byte!==0));
   assert.ok(music.equals(score(timing)));
+});
+
+test('Japanese prompt and English captions can be edited independently of the recording', async () => {
+  const {request}=await import('./voice.mjs');
+  const example=structuredClone(input);
+  example.locale='ja';
+  example.showPrompt=true;
+  Object.assign(example.shots[0],{text:'画像を三枚、用意します。',subtitle:'Start with three screenshots.',
+    phrases:[[0,'Start with'],[32,'three screenshots.']]});
+  Object.assign(example.shots[1],{text:'声を選びます。',subtitle:'Pick a voice.'});
+  Object.assign(example.shots[2],{text:'これで完成です。',phrases:[[0,'これで'],[22,'完成です。']]});
+  const b=checkBrief(example);
+  assert.equal(b.voice,'builtin_voice_051');
+  assert.equal(brief.voice,'builtin_voice_053');
+  assert.equal(b.locale,'ja');
+  assert.deepEqual(checkBrief(JSON.parse(JSON.stringify(b))),b);
+  const timed=schedule(b,takes(72000,72000,72000));
+  assert.equal(timed.shots[0].cues[1].start,timed.shots[0].start+32);
+  assert.equal(timed.shots[0].text,example.shots[0].text);
+  assert.equal(timed.shots[1].cues[0].text,'Pick a voice.');
+  assert.match(captions(timed),/three screenshots\./);
+  assert.doesNotMatch(captions(timed),/画像|選び/);
+  assert.equal(request(b.voice,b.shots[0].text).text,example.shots[0].text);
+  assert.throws(()=>checkBrief({...example,locale:'xx'}),/locale/);
+  for (const subtitle of ['','<something>','Incorrect translation.','awp_example']) {
+    example.shots[0].subtitle=subtitle;
+    assert.throws(()=>checkBrief(example),/subtitle/);
+  }
 });

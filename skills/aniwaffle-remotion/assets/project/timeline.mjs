@@ -15,7 +15,7 @@ export function schedule(brief,takes) {
     const start = from + head + Math.min(16,Math.round(extra*0.32));
     const end = start + durations[i];
     const until = from + head + durations[i] + tail + extra;
-    const phrases = shot.phrases ?? [[0,shot.text]];
+    const phrases = shot.phrases ?? [[0,shot.subtitle ?? shot.text]];
     const cues = phrases.map(([frame,text],k) => {
       if (start+frame >= end) throw Error('Caption starts after its recording. Recheck phrase offsets.');
       return {text,start:start+frame,end:k+1<phrases.length ? start+phrases[k+1][0] : end};

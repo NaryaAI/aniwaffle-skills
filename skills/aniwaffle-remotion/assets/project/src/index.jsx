@@ -4,7 +4,25 @@ import {
   delayRender, interpolate, registerRoot, staticFile, useCurrentFrame, useVideoConfig,
 } from 'remotion';
 import '@fontsource-variable/dm-sans';
+import '@fontsource-variable/noto-sans-jp';
 import film from '../timeline.json';
+
+const ja=film.locale==='ja';
+const japaneseFont='800 48px "Noto Sans JP Variable"';
+const typeface='"DM Sans Variable", "Noto Sans JP Variable", sans-serif';
+
+// Each page renders frames out of order. Wait for Japanese glyphs on that page
+// before the first capture, including the UI labels outside measured text boxes.
+function JapaneseFonts() {
+  const [handle]=useState(()=>delayRender('Load Japanese interface type'));
+  useLayoutEffect(()=>{
+    const labels='枚のスクショ本紹介動画秒でにつき行声を作ってプレビューナレーション字幕編集用プロジェクト画像';
+    const script=film.shots.map(s=>s.text+s.title+(s.subtitle??'')).join('');
+    document.fonts.load(japaneseFont,labels+script+film.product+film.feature)
+      .then(()=>continueRender(handle)).catch(cancelRender);
+  },[handle]);
+  return null;
+}
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'};
 const ease = (f, from, to) => interpolate(f,[from,to],[0,1],{...clamp,easing:Easing.out(Easing.cubic)});
@@ -19,6 +37,7 @@ function Fit({children,width,height,size,min,wrap=false,style}) {
     async function fit() {
       const el = ref.current;
       await document.fonts.load('700 48px "DM Sans Variable"');
+      if (ja) await document.fonts.load(japaneseFont,String(children));
       if (!active) return;
       for (let px=size; px>=min; px-=2) {
         el.style.fontSize=px+'px';
@@ -61,7 +80,7 @@ function Burst({size,text,angle=0,background=lime}) {
   }).join(' ');
   return <div style={{...flex,width:size,height:size,transform:`rotate(${angle}deg)`,position:'relative'}}>
     <svg style={pos(0,0,size,size)} viewBox="0 0 100 100"><polygon points={points} fill={background}/></svg>
-    <div style={{position:'relative',fontSize:size*.305,fontWeight:960,letterSpacing:'-.08em',
+    <div style={{position:'relative',fontSize:size*(ja ? .263 : .305),fontWeight:960,letterSpacing:'-.08em',
       color:black,transform:'rotate(-10deg)'}}>{text}</div>
   </div>;
 }
@@ -94,10 +113,10 @@ function Hook({f,n,v,W}) {
     <Brand dark/>
     <div style={{...pos(0,v?280:125,W,v?280:185),...flex,
       transform:`translateY(${-180*away}px)`,opacity:1-away}}>
-      {['3 screenshots','1 product demo'].map((s,i)=>{
+      {(ja?['3枚のスクショ','1本の紹介動画']:['3 screenshots','1 product demo']).map((s,i)=>{
         const k=smooth(f,44+i*2,56+i*2);
-        return <div key={s} style={{position:'absolute',fontSize:v?(i?116:138):(i?162:172),
-          whiteSpace:'nowrap',fontWeight:850,letterSpacing:'-.075em',lineHeight:1,
+        return <div key={s} style={{position:'absolute',fontSize:ja?(v?128:137):v?(i?116:138):(i?162:172),
+          whiteSpace:'nowrap',fontWeight:ja?900:850,letterSpacing:ja?'-.046em':'-.075em',lineHeight:1,
           transform:`translateY(${i?150*(1-k):-140*k}px) scale(${i?.88+.12*k:1+f*.00065})`,
           opacity:i?k:1-k}}>{s}</div>;
       })}
@@ -129,7 +148,7 @@ function Hook({f,n,v,W}) {
       </div>;
     })}
     <div style={{...pos(v?630:1450,v?1050:595),transform:`rotate(${-19+pop(f-52)*30}deg) scale(${pop(f-52)*(1-away)})`}}>
-      <Burst size={v?312:310} text="15s" angle={f*.06-4}/>
+      <Burst size={v?312:310} text={ja?'15秒':'15s'} angle={f*.06-4}/>
     </div>
     {v && <div style={{...pos(70,580,940),textAlign:'center',fontSize:42,...mono,
        opacity:1-away}}>$aniwaffle-remotion</div>}
@@ -147,8 +166,8 @@ function Prompt({f,n,v,W}) {
   return <AbsoluteFill style={{background:paper,color:black,overflow:'hidden'}}>
     <div style={{...pos(0,v?155:52,W),...flex,fontWeight:840,letterSpacing:'-.07em',
       fontSize:v?104:92,transform:`translateY(${-120*(1-ease(f,0,12))}px)`}}>
-      <span>In Codex</span><span style={{color:blue,margin:'0 30px'}}>↘</span>
-      <span style={{fontSize:v?40:42,fontWeight:650,letterSpacing:'-.04em'}}>One line per shot</span>
+      <span>{ja?'Codexで':'In Codex'}</span><span style={{color:blue,margin:'0 30px'}}>↘</span>
+      <span style={{fontSize:v?40:42,fontWeight:650,letterSpacing:'-.04em'}}>{ja?'1枚につき1行':'One line per shot'}</span>
     </div>
     <div style={{...pos((W-w)/2,v?366:203,w,h),background:'white',borderRadius:52,
       boxShadow:'0 50px 100px -50px #13142552,0 0 0 3px #14151f17',transformOrigin:'50% 55%',
@@ -158,8 +177,8 @@ function Prompt({f,n,v,W}) {
         {command.slice(0,typed)}
         {typed<command.length && <div style={{background:blue,width:8,height:cmdFont}}/>}
       </div>
-      <div style={{...pos(v?44:66,v?129:136),fontSize:v?48:55,letterSpacing:'-.05em',
-        fontWeight:660,opacity:ease(f,16,24)}}>Make a 15s demo with Waffle.</div>
+      <div style={{...pos(v?44:66,v?129:136),fontSize:ja?(v?43:53):v?48:55,letterSpacing:'-.05em',
+        fontWeight:660,opacity:ease(f,16,24)}}>{ja?'Waffleの声で15秒の紹介動画を作って。':'Make a 15s demo with Waffle.'}</div>
       {film.shots.map((shot,i)=>{
         const p=pop(f-24-i*7), t=ease(f,55+i*10,68+i*10);
         const top=(v?235:229)+i*(v?205:103);
@@ -173,8 +192,8 @@ function Prompt({f,n,v,W}) {
           </div>
           <span style={{...mono,fontSize:v?27:29,color:'#474b5b'}}>0{i+1}</span>
           <div style={{clipPath:`inset(0 ${100*(1-t)}% 0 0)`}}>
-            <Fit width={v?600:1140} height={v?167:90} size={v?43:42} min={v?30:26} wrap
-              style={{fontWeight:590,letterSpacing:'-.033em'}}>{shot.text}</Fit>
+            <Fit width={v?600:1140} height={v?167:90} size={ja?(v?43:39):v?43:42} min={v?30:26} wrap
+              style={{fontWeight:ja?650:590,letterSpacing:'-.033em',lineHeight:ja?1.26:1.12,lineBreak:'strict',textWrap:ja?'balance':'wrap'}}>{shot.text}</Fit>
           </div>
         </div>;
       })}
@@ -204,8 +223,8 @@ function Result({f,n,v,W,shot,frame}) {
   return <AbsoluteFill style={{background:blue,color:paper}}>
     <div style={{...pos((W-w)/2,v?241:112,w,h),background:black,borderRadius:46,overflow:'hidden',
       boxShadow:'0 48px 104px -40px #09031699',transform:`translateY(${(1-entering)*120-850*exit}px) scale(${.86+.14*entering+zoom*.035})`,opacity:1-exit}}>
-      <div style={{...pos(0,0,w,100),...flex,gap:20,...mono,fontSize:v?36:32}}>
-        <div style={{width:21,height:21,borderRadius:22,background:lime}}/>product.mp4
+      <div style={{...pos(0,0,w,100),...flex,gap:20,...(ja?{fontWeight:750}:mono),fontSize:v?36:32}}>
+        <div style={{width:21,height:21,borderRadius:22,background:lime}}/>{ja?'プレビュー':'product.mp4'}
       </div>
       <div style={{...pos(30,99,w-60,v?625:355),background:'#e7eaff',borderRadius:26,...flex,overflow:'hidden'}}>
         <div style={{...pos(-70,-280,w+120,1100),background:'radial-gradient(ellipse,#95afff,#eff0ff 68%)'}}/>
@@ -219,12 +238,12 @@ function Result({f,n,v,W,shot,frame}) {
             transform:`translateX(${mix(posX,active?0:posX-680,zoom)}px) translateY(${(1-entered)*300}px)
             rotate(${side*6*(1-zoom)}deg) scale(${active?1+zoom*.11:1-zoom*.14})`,
             opacity:active?1:1-zoom}}>
-            <Screen shot={s} w={v?540:470} h={v?432:266}/>
+            <Screen shot={s} w={ja&&active?(v?664:780):v?540:470} h={v?432:266}/>
           </div>;
         })}
       </div>
       <div style={{...pos(55,v?789:487,w-110),display:'flex',alignItems:'center',justifyContent:'space-between'}}>
-        <span style={{fontSize:v?46:39,fontWeight:760,letterSpacing:'-.04em'}}>Waffle voiceover</span>
+        <span style={{fontSize:ja&&v?36:v?46:39,fontWeight:760,letterSpacing:'-.04em'}}>{ja?'ナレーション　Waffle'+(film.voice==='builtin_voice_051'?' / Maki':''):'Waffle voiceover'}</span>
         <span style={{...mono,fontSize:28,color:lime}}>{(frame/30).toFixed(2)} / 15.00</span>
       </div>
       <div style={pos(55,v?891:555)}><Wave w={w-110} h={v?122:72} frame={frame} shot={shot}/></div>
@@ -235,9 +254,9 @@ function Result({f,n,v,W,shot,frame}) {
         objectFit:'contain',marginBottom:v?45:25,transform:`rotate(${-12*(1-pop(f-n+51))}deg)`}}/>}
       <div style={{fontSize:v?94:158,fontWeight:830,letterSpacing:'-.072em',lineHeight:1.2}}>$aniwaffle-remotion</div>
       <div style={{display:'flex',gap:v?16:25,marginTop:v?70:43}}>
-        {['MP4','SRT','Editable project'].map((s,i)=>
+        {(ja?['動画 MP4','字幕 SRT','編集用プロジェクト']:['MP4','SRT','Editable project']).map((s,i)=>
           <div key={s} style={{...flex,background:i===2?lime:paper,color:black,borderRadius:99,
-            fontSize:v?40:50,letterSpacing:'-.035em',fontWeight:720,padding:v?'17px 29px':'17px 41px',
+            fontSize:ja?(v?36:50):v?40:50,letterSpacing:'-.035em',fontWeight:720,padding:v?'17px 29px':'17px 41px',
             transform:`scale(${pop(f-n+53-3*i)})`}}>{s}</div>)}
       </div>
     </div>
@@ -297,7 +316,8 @@ function Film() {
   const shot=film.shots[index];
   const scene={v,W,index,shot,frame,f:frame-shot.from,n:shot.until-shot.from};
   const Layer=film.showPrompt?[Hook,Prompt,Result][index]:Product;
-  return <AbsoluteFill style={{fontFamily:'"DM Sans Variable",sans-serif',background:paper}}>
+  return <AbsoluteFill lang={ja?'ja':'en'} style={{fontFamily:typeface,background:paper}}>
+    {ja && <JapaneseFonts/>}
     <Layer {...scene} key={index}/>
     <Subtitle shot={shot} frame={frame} v={v} W={W}/>
     {film.music && <Audio src={staticFile('score.wav')}/>}
