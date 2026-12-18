@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "aniwaffle",
-      "description": "Aniwaffle Text to Speech, Voice Studio for game dubbing and Remotion product shorts with Waffle narration and captions.",
+      "description": "Aniwaffle Text to Speech, Voice Studio for game dubbing and Remotion product shorts with Aniwaffle narration and captions.",
       "source": "./",
       "strict": false,
       "skills": [
