@@ -13,6 +13,7 @@ import { manifest, sha, StudioProject } from './project'
 import { changeFiles } from './changes'
 import { groupCues, soundStatus } from './ui/library'
 import { requestAgent, loadGame } from './handoff'
+import { languages, translate } from './ui/language'
 
 let dir: string
 let store: StudioProject
@@ -25,7 +26,7 @@ const fixture = {
     { id: 'bye', role: 'Nana', scene: 'Ending', path: 'bye.wav' },
   ],
 }
-const entry = fileURLToPath(new URL('../../skills/aniwaffle-voice-studio/scripts/studio.mjs', import.meta.url))
+const entry = fileURLToPath(new URL('../../skills/aniwaffle-dubbing-studio/scripts/studio.mjs', import.meta.url))
 const cli = async (...argv: string[]) =>
   JSON.parse(
     (await promisify(execFile)(process.execPath, [entry, ...argv, '--json'], { env, cwd: dir, timeout: 12000 })).stdout,
@@ -252,8 +253,19 @@ describe('agent commands', () => {
       await server.close()
     }
   })
+  it('uses the published skill name in the marketplace and localized agent prompts', async () => {
+    const name = 'aniwaffle-dubbing-studio'
+    const manifest = await readFile(join(entry, '../../SKILL.md'), 'utf8')
+    expect(manifest.split(/\r?\n/)).toContain('name: ' + name)
+    const marketplace = JSON.parse(await readFile(join(entry, '../../../../.claude-plugin/marketplace.json'), 'utf8'))
+    expect(marketplace.plugins.flatMap((plugin: { skills: string[] }) => plugin.skills)).toContain('./skills/' + name)
+    for (const lang of languages) {
+      const t = translate(lang)
+      for (const key of ['scenePrompt', 'readRequest', 'apply'] as const) expect(t(key)).toContain(name)
+    }
+  })
   it('runs from the single installed skill with no dependency or platform CLI', async () => {
-    const installed = join(dir, '.agents/skills/aniwaffle-voice-studio')
+    const installed = join(dir, '.agents/skills/aniwaffle-dubbing-studio')
     await cp(join(entry, '../..'), installed, { recursive: true })
     const local = join(installed, 'scripts/studio.mjs')
     const read = async (cmd: string) =>
@@ -672,7 +684,7 @@ it('excludes new private material from Git without replacing prior project polic
   expect(await readFile(ignore, 'utf8')).toBe('takes/\n')
 })
 
-describe('Aniwaffle Voice Studio appearance', () => {
+describe('Aniwaffle Game Dubbing Studio appearance', () => {
   it('restores the local theme on a new port without writing to the game or accepting arbitrary settings', async () => {
     const home = join(dir, 'profile')
     env.HOME = home
@@ -695,7 +707,7 @@ describe('Aniwaffle Voice Studio appearance', () => {
     }
     try {
       const { html, change } = await page()
-      expect(await html()).toContain('<title>Aniwaffle Voice Studio</title>')
+      expect(await html()).toContain('<title>Aniwaffle Game Dubbing Studio</title>')
       expect(await html()).toContain('data-theme="dark"')
       expect((await change('dark', false)).status).toBe(401)
       expect((await change('dark', true, 'https://example.org')).status).toBe(403)

@@ -2037,7 +2037,7 @@ function send(res, status, data, type = "application/json") {
   });
   res.end(type === "application/json" ? JSON.stringify(data) : data);
 }
-var html = (theme) => '<!doctype html><html data-view="file" data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
+var html = (theme) => '<!doctype html><html data-view="file" data-theme="' + theme + '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Game Dubbing Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>';
 async function readTheme(config) {
   const saved = config && await readFile6(join3(config, "theme"), "utf8").catch(() => null);
   return isTheme(saved) ? saved : "dark";
@@ -2467,7 +2467,7 @@ async function run(command, body2, opts) {
       await writeFile5(file, server.url, { mode: 384, flag: "wx" });
       const data = { url: server.url, pid: process.pid };
       opts.log(
-        opts.json ? JSON.stringify({ ok: true, event: "studio_serving", data }) : "Aniwaffle Voice Studio · " + server.url + "\nPress Ctrl-C to stop."
+        opts.json ? JSON.stringify({ ok: true, event: "studio_serving", data }) : "Aniwaffle Game Dubbing Studio · " + server.url + "\nPress Ctrl-C to stop."
       );
       process.send?.(data);
       opts.open?.(server.url);
@@ -2550,7 +2550,7 @@ async function runStudio(command, body2, opts) {
 }
 
 // src/cli.ts
-var usage = `Aniwaffle Voice Studio · Node.js 20.3+
+var usage = `Aniwaffle Game Dubbing Studio · Node.js 20.3+
 node scripts/studio.mjs <command> [--dir GAME] [--json] [--input JSON | --input @FILE] [-f name=value]
 
 start       Open the local editor and return its private URL. Add --no-open for headless use.

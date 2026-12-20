@@ -1,9 +1,9 @@
 ---
-name: aniwaffle-voice-studio
-description: Prepare and open Aniwaffle Voice Studio for dubbing games and visual novels, including Ren’Py, Yarn Spinner and localized scripts. Match dialogue, speakers and original audio to in-game scenes, add voices to silent lines, compare performances and safely apply chosen recordings. Use for project-level dubbing, game voice editing, 游戏配音, 重新配音 or ゲームのボイス編集.
+name: aniwaffle-dubbing-studio
+description: Prepare and open Aniwaffle Game Dubbing Studio for dubbing games and visual novels, including Ren’Py, Yarn Spinner and localized scripts. Match dialogue, speakers and original audio to in-game scenes, add voices to silent lines, compare performances and safely apply chosen recordings. Use for project-level dubbing, game voice editing, 游戏配音, 重新配音 or ゲームのボイス編集.
 ---
 
-# Aniwaffle Voice Studio
+# Aniwaffle Game Dubbing Studio
 
 For “help me dub this game”, prepare the project and open Studio in the current coding session. Do not start another agent. Start with the game's own words and audio. Let the creator pick a language, voice and number of takes inside Studio. Do not interrupt setup for these choices. Keep game files intact. Generating speech and writing choices back each need separate approval.
 

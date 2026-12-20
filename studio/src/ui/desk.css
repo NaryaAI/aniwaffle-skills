@@ -192,6 +192,18 @@
   flex-grow: 1;
 }
 @media (max-width: 920px) {
+  #app header,
+  #app header .tools {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  #app header {
+    height: auto;
+    padding-block: 10px;
+  }
+  #app header nav {
+    height: 42px;
+  }
   .scriptPane {
     gap: 9px;
   }

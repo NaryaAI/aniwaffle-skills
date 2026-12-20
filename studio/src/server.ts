@@ -53,7 +53,7 @@ function send(res: ServerResponse, status: number, data: unknown, type = 'applic
 const html = (theme: Theme) =>
   '<!doctype html><html data-view="file" data-theme="' +
   theme +
-  '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Voice Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>'
+  '" lang="en"><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aniwaffle Game Dubbing Studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css"></head><body><div id="root"></div><script src="/studio.js"></script></body></html>'
 
 // The loopback port changes on restart. Keep the preference in the local
 // Studio config directory, independent of the game and the browser origin.

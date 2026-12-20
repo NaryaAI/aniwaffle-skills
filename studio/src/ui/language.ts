@@ -185,9 +185,9 @@ const words = {
     '把下面的请求发回打开 Studio 的 Agent。补画面时可以继续在这里配音。',
   ],
   scenePrompt: [
-    'Use aniwaffle-voice-studio on this existing project. Read references/scenes.md and run check. Recapture missing or broken scenes from a local game copy at each cue’s actual playback. Prefer motion. Verify IDs and timing. Use edit to link visuals without changing recordings, selections or game files. Report remaining gaps.',
-    'aniwaffle-voice-studio で今のプロジェクトを補完してください。references/scenes.md と check を確認し、ゲームのコピーで未収録や壊れたシーンを発話に合わせて収録してください。映像を優先し、ID と同期を確認し、edit で映像だけを追加してください。録音・採用内容・ゲームは変更せず、未解決分を報告してください。',
-    '用 aniwaffle-voice-studio 补齐当前工程缺失或无法播放的画面。阅读 references/scenes.md，运行 check，在游戏副本中按实际发声事件捕捉动画，核对每句 ID 和音画同步。用 edit 只更新 visual，保留已有录音和选择，不改游戏源文件，报告仍缺失的画面和原因。',
+    'Use aniwaffle-dubbing-studio on this existing project. Read references/scenes.md and run check. Recapture missing or broken scenes from a local game copy at each cue’s actual playback. Prefer motion. Verify IDs and timing. Use edit to link visuals without changing recordings, selections or game files. Report remaining gaps.',
+    'aniwaffle-dubbing-studio で今のプロジェクトを補完してください。references/scenes.md と check を確認し、ゲームのコピーで未収録や壊れたシーンを発話に合わせて収録してください。映像を優先し、ID と同期を確認し、edit で映像だけを追加してください。録音・採用内容・ゲームは変更せず、未解決分を報告してください。',
+    '用 aniwaffle-dubbing-studio 补齐当前工程缺失或无法播放的画面。阅读 references/scenes.md，运行 check，在游戏副本中按实际发声事件捕捉动画，核对每句 ID 和音画同步。用 edit 只更新 visual，保留已有录音和选择，不改游戏源文件，报告仍缺失的画面和原因。',
   ],
   thisCue: ['Current cue', '対象のセリフ', '当前台词'],
   swapAudio: ['Compare with original', '原音と比較', '对比原声'],
@@ -312,9 +312,9 @@ const words = {
     '请求已保存在本地。如果 Agent 没在等待，请复制到当前对话。',
   ],
   readRequest: [
-    'Use aniwaffle-voice-studio wait in this project. Verify the latest request, prepare only a preview and reply in Studio. Leave originals untouched.',
-    'このプロジェクトで aniwaffle-voice-studio の wait を実行し、最新の依頼を確認してプレビューを作成し、Studio に返信してください。原本は変更しないでください。',
-    '请用 aniwaffle-voice-studio 的 wait 读取当前项目的最新请求，核实选择后只准备预览，用 reply 回复 Studio。保持原件不变。',
+    'Use aniwaffle-dubbing-studio to run wait in this project. Verify the latest request, prepare only a preview and reply in Studio. Leave originals untouched.',
+    'このプロジェクトで aniwaffle-dubbing-studio の wait を実行し、最新の依頼を確認してプレビューを作成し、Studio に返信してください。原本は変更しないでください。',
+    '请用 aniwaffle-dubbing-studio 的 wait 读取当前项目的最新请求，核实选择后只准备预览，用 reply 回复 Studio。保持原件不变。',
   ],
   agentReply: ['Agent reply', 'エージェントからの返信', 'Agent 回复'],
   isolated: [
@@ -479,9 +479,9 @@ const words = {
   ],
   restore: ['Back to editor', 'エディターに戻る', '返回编辑器'],
   apply: [
-    'Use aniwaffle-voice-studio to preview the chosen files. Wait for my approval before replacing anything.',
-    'aniwaffle-voice-studio で変更内容をプレビューしてください。置き換えは私の承認後にお願いします。',
-    '请用 aniwaffle-voice-studio 预览替换清单，等我确认再写入游戏。',
+    'Use aniwaffle-dubbing-studio to preview the chosen files. Wait for my approval before replacing anything.',
+    'aniwaffle-dubbing-studio で変更内容をプレビューしてください。置き換えは私の承認後にお願いします。',
+    '请用 aniwaffle-dubbing-studio 预览替换清单，等我确认再写入游戏。',
   ],
   packed: [
     'Ask your agent to rebuild a separate game copy from the selection.',

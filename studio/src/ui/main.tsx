@@ -607,7 +607,7 @@ function App() {
         <div className="brand">
           <img className="brandMark" alt="" src={theme.logo} />
           <strong>Aniwaffle</strong>
-          <b>Voice Studio</b>
+          <b>Game Dubbing Studio</b>
         </div>
         {page ? (
           <button className="link returnPage" disabled={busy} onClick={close}>

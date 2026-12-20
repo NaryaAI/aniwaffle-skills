@@ -51,7 +51,7 @@ export function Account({ t, logo, ready }: { t: Translate; logo: string; ready:
     <section className="account">
       <div className="accountBrand">
         <img src={logo} alt="" />
-        Aniwaffle <span>Voice Studio</span>
+        Aniwaffle <span>Game Dubbing Studio</span>
       </div>
       {!pending && status && (
         <>

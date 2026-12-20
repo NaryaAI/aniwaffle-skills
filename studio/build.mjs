@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { readFile, writeFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 
-const root = resolve('../skills/aniwaffle-voice-studio')
+const root = resolve('../skills/aniwaffle-dubbing-studio')
 async function emit(path, content) {
   if (process.argv.includes('--check')) {
     if ((await readFile(path, 'utf8')) !== content)

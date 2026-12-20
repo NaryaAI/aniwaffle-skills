@@ -187,7 +187,7 @@ async function run(command: string, body: Record<string, unknown>, opts: Options
       opts.log(
         opts.json
           ? JSON.stringify({ ok: true, event: 'studio_serving', data })
-          : 'Aniwaffle Voice Studio · ' + server.url + '\nPress Ctrl-C to stop.',
+          : 'Aniwaffle Game Dubbing Studio · ' + server.url + '\nPress Ctrl-C to stop.',
       )
       process.send?.(data)
       opts.open?.(server.url)
