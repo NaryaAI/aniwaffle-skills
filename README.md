@@ -2,6 +2,15 @@
 
 Official [Agent Skills](https://agentskills.io) for [Aniwaffle](https://aniwaffle.com) Text to Speech — works with Codex, Claude Code, Cursor, and other compatible coding agents.
 
+## Choose a skill
+
+| What you want to do | Preview on skills.sh | Install in your project |
+| --- | --- | --- |
+| Write expressive dialogue or connect the speech API | [Aniwaffle](https://skills.sh/naryaai/aniwaffle-skills/aniwaffle) | `npx skills add NaryaAI/aniwaffle-skills --skill aniwaffle` |
+| Dub a game or visual novel and compare takes in context | [Voice Studio](https://skills.sh/naryaai/aniwaffle-skills/aniwaffle-voice-studio) | `npx skills add NaryaAI/aniwaffle-skills --skill aniwaffle-voice-studio` |
+
+You can tag scripts without an API key. Voice Studio requires an Aniwaffle sign-in and workspace. Opening the editor uses no credits.
+
 ## Included Skills
 
 ### `aniwaffle` ([`skills/aniwaffle`](skills/aniwaffle))
