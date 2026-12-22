@@ -14,9 +14,9 @@ Unified Aniwaffle Text to Speech skill covering:
 
 ### [Aniwaffle Game Dubbing Studio](skills/aniwaffle-dubbing-studio) (`aniwaffle-dubbing-studio`)
 
-[![Download the Subway boss fight demo for Aniwaffle Game Dubbing Studio](docs/media/subway-dubbing-demo.png)](https://raw.githubusercontent.com/NaryaAI/aniwaffle-skills/main/docs/media/subway-dubbing-demo.mp4)
+https://github.com/user-attachments/assets/dd3858ee-06ac-4290-9fbd-caf8c681f570
 
-**[Download the Subway demo](https://raw.githubusercontent.com/NaryaAI/aniwaffle-skills/main/docs/media/subway-dubbing-demo.mp4)** · 42 seconds · 1080p MP4 · 32 MB
+42 seconds. The player starts muted, so turn the sound on. [Original 1080p MP4 (32 MB)](docs/media/subway-dubbing-demo.mp4)
 
 Listen to Mio deliver the same Japanese line at **0:18** and **0:22**, then hear the selected take in the boss fight at **0:33**.
 
