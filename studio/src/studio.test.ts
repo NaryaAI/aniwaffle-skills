@@ -9,6 +9,7 @@ import { runCli } from './cli'
 import { runRound } from './rounds'
 import { generate } from './speech'
 import { serveStudio } from './server'
+import { StudioError } from './error'
 import { manifest, sha, StudioProject } from './project'
 import { changeFiles } from './changes'
 import { groupCues, soundStatus } from './ui/library'
@@ -619,6 +620,27 @@ it('uses the public CLI, pins the workspace, sends dialogue via stdin and suppor
   expect(result).toMatchObject({ take: { text, voiceId: 'mio' }, durationMs: 1250 })
   expect(await store.bytes(result.take.path)).toEqual(wav())
   expect((await store.load()).choices).toEqual([])
+})
+
+it('uses 24 kHz once the plan refuses 48 kHz, and does not retry other failures', async () => {
+  await store.init(fixture)
+  const failed = (code: string) => new StudioError({ code, status: 502, retryable: false, message: 'failed' })
+  const run = vi.fn(async (_command: string, body: Record<string, unknown>, output?: string) => {
+    if (body.outputFormat !== 'pcm_24000') throw failed('capability_disabled')
+    await writeFile(output!, wav(), { flag: 'wx' })
+    return { durationMs: 100 }
+  })
+  const api = { run, apiOrigin: 'https://example.org', designSupported: false }
+  const input = { id: 'hi', confirm: true, voiceId: 'Mio' }
+  await generate(api, store, await store.load(), input)
+  await generate(api, store, await store.load(), input)
+  expect(run.mock.calls.map(([, body]) => body.outputFormat)).toEqual(['pcm_48000', 'pcm_24000', 'pcm_24000'])
+  expect((await store.load()).lines[0].takes).toHaveLength(3)
+
+  const broke = vi.fn(async () => Promise.reject(failed('insufficient_credit')))
+  const poor = { ...api, run: broke }
+  await expect(generate(poor, store, await store.load(), input)).rejects.toMatchObject({ code: 'insufficient_credit' })
+  expect(broke).toHaveBeenCalledTimes(1)
 })
 
 it('preserves the artifact and stops if a CLI exits ambiguously after writing to disk', async () => {

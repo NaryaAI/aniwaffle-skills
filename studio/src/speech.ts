@@ -50,6 +50,22 @@ export async function design(api: StudioApi, action: string, input: Input) {
   throw new Error('Unknown design action.')
 }
 
+// Free and Starter workspaces accept 24 kHz only. Ask for 48 kHz, and once a
+// workspace refuses it, stay at 24 kHz. A refused request makes no speech.
+const only24k = new WeakSet<StudioApi>()
+async function synthesize(api: StudioApi, line: Input, output: string) {
+  const run = (outputFormat: string) => api.run('tts generate', { ...line, outputFormat }, output)
+  if (only24k.has(api)) return run('pcm_24000')
+  try {
+    return await run('pcm_48000')
+  } catch (error) {
+    if (!(error instanceof StudioError && error.code === 'capability_disabled')) throw error
+    const result = await run('pcm_24000')
+    only24k.add(api)
+    return result
+  }
+}
+
 // Cancellation can arrive while waiting for the local generation lock.
 export class RoundStopped extends Error {}
 
@@ -105,11 +121,7 @@ export async function generate(
         info = record(
           draftId
             ? await api.run('voices preview-design', { draftId, text }, output)
-            : await api.run(
-                'tts generate',
-                { voiceId, text, outputFormat: 'pcm_48000', ...(speed ? { speed } : {}) },
-                output,
-              ),
+            : await synthesize(api, { voiceId, text, ...(speed ? { speed } : {}) }, output),
         )
       } catch (failure) {
         if (!(await store.bytes(path).catch(() => null))) throw failure
