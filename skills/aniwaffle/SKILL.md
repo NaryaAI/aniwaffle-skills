@@ -37,9 +37,10 @@ aniwaffle voices list
 - Generate speech to a file (uses CLI login, not an API key; PCM is saved as WAV):
 
 ```bash
-aniwaffle tts generate -f voiceId='<VOICE_ID>' -f text='<SCRIPT>' -f outputFormat=pcm_48000 --output line.wav
+aniwaffle tts generate -f voiceId='<VOICE_ID>' -f text='<SCRIPT>' -f outputFormat=pcm_24000 --output line.wav
 ```
 
+- `pcm_24000` works on every plan. Creator and Pro workspaces can also use `pcm_44100`, `pcm_48000`, and `aac_44100_128`; Free and Starter refuse them with `capability_disabled`.
 - For Waffle Stereo, add `-f model='waffle:0.1-stereo-preview'` (PCM output required).
 - For non-interactive or remote agents, pass `--json`, `--no-open`, and `--input '{}'` where needed. Full CLI reference: `https://aniwaffle.com/docs/cli.md`.
 
