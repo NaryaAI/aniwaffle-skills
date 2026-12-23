@@ -1143,19 +1143,6 @@ async function design(api, action2, input) {
   if (action2 === "status") return api.run("voices design-status", { draftId });
   throw new Error("Unknown design action.");
 }
-var only24k = /* @__PURE__ */ new WeakSet();
-async function synthesize(api, line, output) {
-  const run2 = (outputFormat) => api.run("tts generate", { ...line, outputFormat }, output);
-  if (only24k.has(api)) return run2("pcm_24000");
-  try {
-    return await run2("pcm_48000");
-  } catch (error) {
-    if (!(error instanceof StudioError && error.code === "capability_disabled")) throw error;
-    const result = await run2("pcm_24000");
-    only24k.add(api);
-    return result;
-  }
-}
 var RoundStopped = class extends Error {
 };
 async function generate(api, store, project, input, step) {
@@ -1198,7 +1185,11 @@ async function generate(api, store, project, input, step) {
       let info;
       try {
         info = record(
-          draftId ? await api.run("voices preview-design", { draftId, text }, output) : await synthesize(api, { voiceId, text, ...speed ? { speed } : {} }, output)
+          draftId ? await api.run("voices preview-design", { draftId, text }, output) : await api.run(
+            "tts generate",
+            { voiceId, text, outputFormat: "pcm_48000", ...speed ? { speed } : {} },
+            output
+          )
         );
       } catch (failure) {
         if (!await store.bytes(path).catch(() => null)) throw failure;
