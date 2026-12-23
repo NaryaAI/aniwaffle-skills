@@ -1,0 +1,35 @@
+{
+  "name": "Vio",
+  "about": "DJ with purple hair and headphones. Energetic.",
+  "voices": {
+    "ja": "builtin_voice_070",
+    "en": "builtin_voice_063"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    55,
+    0,
+    910
+  ],
+  "size": [
+    1024,
+    1536
+  ],
+  "face": [
+    288,
+    224,
+    732,
+    679
+  ],
+  "openMouth": false
+}

@@ -1,0 +1,35 @@
+{
+  "name": "Aro",
+  "about": "Cheerful guy with cat ears. Talks like he just found something cool.",
+  "voices": {
+    "ja": "builtin_voice_052",
+    "en": "builtin_voice_039"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    160,
+    0,
+    688
+  ],
+  "size": [
+    1024,
+    1536
+  ],
+  "face": [
+    355,
+    172,
+    653,
+    516
+  ],
+  "openMouth": true
+}

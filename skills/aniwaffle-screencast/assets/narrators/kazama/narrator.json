@@ -1,0 +1,35 @@
+{
+  "name": "Kazama",
+  "about": "Quiet, serious swordsman. Deadpan.",
+  "voices": {
+    "ja": "builtin_voice_058",
+    "en": "builtin_voice_057"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    14,
+    70,
+    1010
+  ],
+  "size": [
+    1024,
+    1536
+  ],
+  "face": [
+    340,
+    343,
+    712,
+    848
+  ],
+  "openMouth": false
+}

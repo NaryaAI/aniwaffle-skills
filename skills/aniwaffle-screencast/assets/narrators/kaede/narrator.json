@@ -1,0 +1,35 @@
+{
+  "name": "Kaede",
+  "about": "Gentle fox woman from a shrine. Slow and kind.",
+  "voices": {
+    "ja": "builtin_voice_067",
+    "en": "builtin_voice_053"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    177,
+    122,
+    500
+  ],
+  "size": [
+    864,
+    1152
+  ],
+  "face": [
+    321,
+    257,
+    532,
+    507
+  ],
+  "openMouth": false
+}
