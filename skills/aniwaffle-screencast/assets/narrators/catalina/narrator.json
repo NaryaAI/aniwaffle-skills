@@ -1,0 +1,35 @@
+{
+  "name": "Catalina",
+  "about": "Pirate captain with an eyepatch. Bold, cool and a little cheeky.",
+  "voices": {
+    "ja": "builtin_voice_070",
+    "en": "builtin_voice_063"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    249,
+    24,
+    572
+  ],
+  "size": [
+    1024,
+    1536
+  ],
+  "face": [
+    417,
+    178,
+    653,
+    464
+  ],
+  "openMouth": false
+}

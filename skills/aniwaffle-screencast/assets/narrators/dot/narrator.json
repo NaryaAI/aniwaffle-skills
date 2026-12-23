@@ -1,0 +1,35 @@
+{
+  "name": "Dot",
+  "about": "Small, upbeat robot. Good for quick tips.",
+  "voices": {
+    "ja": "builtin_voice_068",
+    "en": "builtin_voice_063"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    283,
+    34,
+    456
+  ],
+  "size": [
+    1024,
+    1024
+  ],
+  "face": [
+    340,
+    157,
+    681,
+    385
+  ],
+  "openMouth": false
+}

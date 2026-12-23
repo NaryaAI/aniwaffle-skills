@@ -1,0 +1,35 @@
+{
+  "name": "Midori",
+  "about": "Calm office friend with teal hair. Dry, warm and a little shy.",
+  "voices": {
+    "ja": "builtin_voice_069",
+    "en": "builtin_voice_053"
+  },
+  "faces": "faces.webp",
+  "layers": [
+    "blink",
+    "mouth-half",
+    "mouth-wide",
+    "mouth-rest",
+    "happy",
+    "shy",
+    "surprised",
+    "sad"
+  ],
+  "square": [
+    59,
+    56,
+    744
+  ],
+  "size": [
+    864,
+    1152
+  ],
+  "face": [
+    289,
+    257,
+    573,
+    629
+  ],
+  "openMouth": false
+}

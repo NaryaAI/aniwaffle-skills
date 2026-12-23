@@ -11,13 +11,14 @@
   "plugins": [
     {
       "name": "aniwaffle",
-      "description": "Aniwaffle Text to Speech, Game Dubbing Studio and Remotion product shorts with Aniwaffle narration and captions.",
+      "description": "Aniwaffle Text to Speech, Game Dubbing Studio, Remotion product shorts, and anime characters that narrate your screen recordings.",
       "source": "./",
       "strict": false,
       "skills": [
         "./skills/aniwaffle",
         "./skills/aniwaffle-dubbing-studio",
-        "./skills/aniwaffle-remotion"
+        "./skills/aniwaffle-remotion",
+        "./skills/aniwaffle-screencast"
       ]
     }
   ]

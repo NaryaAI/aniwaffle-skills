@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aniwaffle Screencast"
+  short_description: "An anime character talks over your video or web page"
+  default_prompt: "Use $aniwaffle-screencast to have an anime character talk me through this screen recording, casually, like a Loom."

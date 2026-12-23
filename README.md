@@ -70,6 +70,28 @@ For Japanese narration with English subtitles, attach Japanese screenshots and a
 
 Use Node.js 22.18+, npm, FFmpeg and ffprobe. New speech uses Aniwaffle credits. Re-rendering with matching local Aniwaffle recordings needs no API key. See the [input example and render commands](skills/aniwaffle-remotion/SKILL.md).
 
+### `aniwaffle-screencast` ([`skills/aniwaffle-screencast`](skills/aniwaffle-screencast))
+
+An anime character talks over your video from a round bubble in the corner, like a Loom recording. The lips move with the voice and the face follows what is being said.
+
+![Seven round narrators: Catalina, Vio, Kazama, Aro, Midori, Kaede and Dot](docs/media/screencast-cast.webp)
+
+```sh
+npx skills add NaryaAI/aniwaffle-skills --skill aniwaffle-screencast -g
+```
+
+Give your agent a screen recording.
+
+> Use $aniwaffle-screencast on demo.mov. Have Catalina talk me through it, casually, in Japanese.
+
+Or let it use your web app and record that. The page waits for the voice, loading times are cut out, and what the page plays can be heard.
+
+> Use $aniwaffle-screencast to record a one-minute Loom of http://localhost:3000. Aro should try the new search.
+
+The agent watches the video through stills, writes the lines, shows them to you and renders an MP4 with an SRT. Ask for changes in plain words. Only changed lines are spoken again. Rehearsals are free, new speech uses Aniwaffle credits. Characters made with [Mezame](https://github.com/NaryaAI/aniwaffle-mezame) can narrate too.
+
+Use Node.js 20.3+ and FFmpeg. Recording a page also needs Chrome, Chromium or Edge. There is nothing else to install. See [SKILL.md](skills/aniwaffle-screencast/SKILL.md) for the script format.
+
 ## Installation
 
 ### Codex, Claude Code, Cursor, etc. (`npx skills`)
@@ -103,6 +125,10 @@ Copy the desired skill directory from `skills/` into your agent's skills directo
 ## Developing Aniwaffle Game Dubbing Studio
 
 Edit the TypeScript and React source in [studio/src](studio/src). Run `cd studio && npm ci && npm run build && npm test` with Node.js 22. Commit the regenerated script, UI assets and third-party notices together. Tests check that the skill matches the source and works when copied outside the repository. No game media or account credentials belong in the skill.
+
+## Testing Aniwaffle Screencast
+
+`node --test tests/*.test.mjs` needs FFmpeg and speaks to a local stand-in, so it uses no credits. The recording test is skipped without Chrome.
 
 ## Documentation
 
