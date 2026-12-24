@@ -42,7 +42,7 @@ async function startChrome(url, { show = false, profile, lang, scale } = {}) {
     ok()
   }))
   child.on('error', e => { trouble = e.message })
-  child.stderr.on('data', d => { trouble = (trouble + d).slice(-2000) })
+  child.stderr.on('data', d => { trouble = (trouble + d).slice(-20000) })
   child.stdio[3].on('error', () => {})
   child.stdio[4].setEncoding('utf8').on('data', d => {
     const parts = (rest + d).split('\0')
