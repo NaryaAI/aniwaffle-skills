@@ -197,7 +197,8 @@ export async function make(file, cast) {
   const s = readScript(file, cast), started = Date.now(), work = join(dirname(file), 'voice')
   let v = s.web ? null : await probe(s.video), spoken = 0, steps, sounds = [], unheard = []
   if (v && s.lines.at(-1).at >= v.seconds) throw new Stop(`The last line starts after the end of the video (${r2(v.seconds)} s).`)
-  await each(s.lines, 4, async l => {
+  // A free Aniwaffle account may speak three lines at the same time.
+  await each(s.lines, 3, async l => {
     const { pcm, fresh } = await speak(l.say, l.voice ?? s.voice, work)
     l.pcm = pcm
     if (fresh) spoken += l.say.length

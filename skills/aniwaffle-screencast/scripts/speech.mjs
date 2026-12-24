@@ -36,12 +36,15 @@ async function overCli(text, voice, file) {
   const wav = `${file}.${randomUUID()}.wav`
   try {
     // The text goes in through stdin, so it never shows up in the list of running programs.
-    const [out, err, code] = await run('aniwaffle', ['tts', 'generate', '--json', '--output', wav], { ok: true, cwd: homedir(), input: JSON.stringify({ text, voiceId: voice, model: MODEL, outputFormat: `pcm_${RATE}` }) })
-    if (code) {
+    for (let tries = 1; ; tries++) {
+      const [out, err, code] = await run('aniwaffle', ['tts', 'generate', '--json', '--output', wav], { ok: true, cwd: homedir(), input: JSON.stringify({ text, voiceId: voice, model: MODEL, outputFormat: `pcm_${RATE}` }) })
+      if (!code) break
       let e = {}
       try { e = JSON.parse(out.toString().trim() || err.trim().split('\n').at(-1)).error ?? {} } catch {}
       if (['unauthorized', 'not_logged_in', 'invalid_login'].includes(e.code)) throw new Stop(SIGN_IN)
-      throw new Stop(`Aniwaffle did not speak "${text}": ${e.code ?? ''} ${e.message ?? 'the CLI failed'}`)
+      // Turned away because too much is spoken at once. The line is still needed, so ask again a little later.
+      if (e.code !== 'rate_limited' || tries >= 5) throw new Stop(`Aniwaffle did not speak "${text}": ${e.code ?? ''} ${e.message ?? 'the CLI failed'}`)
+      await sleep(Math.min(8000, 1000 * 2 ** tries) + Math.random() * 500)
     }
     return (await ffmpeg(['-i', wav, '-f', 's16le', '-ac', 1, '-ar', RATE, '-']))[0]
   } catch (e) {
