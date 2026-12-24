@@ -96,15 +96,23 @@ test('without a key it speaks through the signed-in CLI', { skip: process.platfo
   const cli = at('aniwaffle')
   writeFileSync(cli, `#!/usr/bin/env node
 const fs = require('fs'), a = process.argv.slice(2)
-if (process.env.SIGNED_OUT) { console.log(JSON.stringify({ error: { code: 'unauthorized', message: 'no' } })); process.exit(1) }
+const no = code => { console.log(JSON.stringify({ error: { code, message: 'no' } })); process.exit(1) }
+if (process.env.SIGNED_OUT) no('unauthorized')
 const { text, voiceId } = JSON.parse(fs.readFileSync(0, 'utf8')), pcm = Buffer.alloc(48000, Buffer.from([0, 20, 0, 236])), h = Buffer.alloc(44)
 if (!voiceId || a.join(' ').includes(text)) process.exit(2)
+// A free account turns a fourth line away while three are spoken. The last line is also turned away the first time it asks.
+const slots = __dirname + '/slots', slot = slots + '/' + process.pid
+fs.mkdirSync(slots, { recursive: true })
+if (text === 'Five.' && !fs.existsSync(__dirname + '/asked')) { fs.writeFileSync(__dirname + '/asked', ''); no('rate_limited') }
+fs.writeFileSync(slot, '')
+if (fs.readdirSync(slots).length > 3) { fs.writeFileSync(__dirname + '/too-many', ''); fs.rmSync(slot); no('rate_limited') }
 h.write('RIFF'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40)
-fs.writeFileSync(a[a.indexOf('--output') + 1], Buffer.concat([h, pcm]))`)
+setTimeout(() => { fs.writeFileSync(a[a.indexOf('--output') + 1], Buffer.concat([h, pcm])); fs.rmSync(slot) }, 1000)`)
   chmodSync(cli, 0o755)
-  const file = script('cli.json', { video: 'clip.mp4', out: 'cli.mp4', lines: [{ at: 0, say: 'Through the CLI.' }] }), only = { ANIWAFFLE_API_KEY: '', PATH: dir + delimiter + process.env.PATH }
+  const file = script('cli.json', { video: 'clip.mp4', out: 'cli.mp4', lines: ['One.', 'Two.', 'Three.', 'Four.', 'Five.'].map((say, at) => ({ at, say })) }), only = { ANIWAFFLE_API_KEY: '', PATH: dir + delimiter + process.env.PATH }
   await refuses(['make', file], /aniwaffle login/, { ...only, SIGNED_OUT: '1' })
-  assert.equal((await tell('make', file, only)).characters_spoken_now, 16)
+  assert.equal((await tell('make', file, only)).characters_spoken_now, 24)
+  assert.ok(!existsSync(at('too-many')), 'more than three lines at once')
   assert.ok((await probe(at('cli.mp4'))).sound)
 })
 

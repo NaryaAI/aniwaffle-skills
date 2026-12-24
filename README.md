@@ -128,7 +128,7 @@ Edit the TypeScript and React source in [studio/src](studio/src). Run `cd studio
 
 ## Testing Aniwaffle Screencast
 
-`node --test tests/*.test.mjs` needs FFmpeg and speaks to a local stand-in, so it uses no credits. The recording test is skipped without Chrome.
+`node --test tests/*.test.mjs` needs FFmpeg and speaks to a local stand-in, so it uses no credits. The recording tests are skipped without Chrome, and also when Chrome cannot use its sandbox. In that case set `CHROME_NO_SANDBOX=1`. If several are installed, set `CHROME_PATH` to Google Chrome: Playwright's headless shell films pages differently.
 
 ## Documentation
 

@@ -42,7 +42,7 @@ async function startChrome(url, { show = false, profile, lang, scale } = {}) {
     ok()
   }))
   child.on('error', e => { trouble = e.message })
-  child.stderr.on('data', d => { trouble = (trouble + d).slice(-2000) })
+  child.stderr.on('data', d => { trouble = (trouble + d).slice(-20000) })
   child.stdio[3].on('error', () => {})
   child.stdio[4].setEncoding('utf8').on('data', d => {
     const parts = (rest + d).split('\0')
@@ -290,6 +290,10 @@ export async function tour({ url, steps, before = [], width, height, lang, profi
   }
   try {
     await send('Page.enable')
+    // Chrome films its window, not the page. A smaller window would cut the page off, so both get the same size.
+    const { windowId } = await send('Browser.getWindowForTarget').catch(() => ({}))
+    const [wide, high] = await call('[outerWidth - innerWidth, outerHeight - innerHeight]') ?? [0, 0]
+    if (windowId) await send('Browser.setWindowBounds', { windowId, bounds: { width: width + wide, height: height + high } }).catch(() => {})
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: width < 600 })
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `${EARS};addEventListener('DOMContentLoaded',()=>{${HELPER}})` })
     await go(url)
