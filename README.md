@@ -1,6 +1,6 @@
 # Aniwaffle Skills
 
-Official [Agent Skills](https://agentskills.io) for [Aniwaffle](https://aniwaffle.com) Text to Speech — works with Codex, Claude Code, Cursor, and other compatible coding agents.
+Official [Agent Skills](https://agentskills.io) for [Aniwaffle](https://aniwaffle.com?utm_source=github&utm_medium=referral&utm_campaign=integration-skills-en) Text to Speech — works with Codex, Claude Code, Cursor, and other compatible coding agents.
 
 ## Included Skills
 
@@ -133,8 +133,8 @@ Edit the TypeScript and React source in [studio/src](studio/src). Run `cd studio
 ## Documentation
 
 - LLM entry index: [`https://aniwaffle.com/llms.txt`](https://aniwaffle.com/llms.txt)
-- Emotion and sound tags: [English](https://aniwaffle.com/docs/emotion-tags) · [日本語](https://aniwaffle.com/docs/ja/emotion-tags)
-- Stereo and positioning: [English](https://aniwaffle.com/docs/stereo) · [日本語](https://aniwaffle.com/docs/ja/stereo)
+- Emotion and sound tags: [English](https://aniwaffle.com/docs/emotion-tags?utm_source=github&utm_medium=referral&utm_campaign=integration-skills-en) · [日本語](https://aniwaffle.com/docs/ja/emotion-tags?utm_source=github&utm_medium=referral&utm_campaign=integration-skills-ja)
+- Stereo and positioning: [English](https://aniwaffle.com/docs/stereo?utm_source=github&utm_medium=referral&utm_campaign=integration-skills-en) · [日本語](https://aniwaffle.com/docs/ja/stereo?utm_source=github&utm_medium=referral&utm_campaign=integration-skills-ja)
 
 ## License
 
