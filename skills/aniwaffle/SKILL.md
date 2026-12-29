@@ -1,17 +1,19 @@
 ---
 name: aniwaffle
-description: Work with Aniwaffle Text to Speech — write or tag expressive TTS scripts (emotion, delivery, human sounds, stereo positioning), generate speech with the aniwaffle CLI, or integrate the Aniwaffle TTS HTTP, WebSocket streaming, long-form jobs, or OpenAI-compatible APIs.
+description: Write or tag scripts for Waffle Mono, Mono Flash and Stereo, generate speech with the aniwaffle CLI, or integrate the Aniwaffle TTS HTTP, WebSocket streaming, long-form jobs, or OpenAI-compatible APIs.
 ---
 
 # Aniwaffle Text to Speech
 
 Choose the path that matches the user's task before running commands or installing packages.
 
-## 1. Write or tag expressive TTS scripts
+For **Waffle Anime 1.0** (`waffle:1.0-anime`) scripts, use `aniwaffle-direct` from `NaryaAI/aniwaffle-skills` and skip section 1. Anime takes free-form directions and sounds without closing tags.
+
+## 1. Write or tag scripts for Waffle Mono, Mono Flash and Stereo
 
 Use this path when the user wants to draft dialogue, narrations, voice dramas, or headphone/ASMR scripts for Aniwaffle, or add inline emotion, delivery, human-sound, or stereo position tags to existing text. **No CLI install or API key is required for scripting.**
 
-- Read [`references/scripting.md`](references/scripting.md) before writing or tagging any script.
+- Read [`references/scripting.md`](references/scripting.md) before writing or tagging scripts for these models.
 - Core rules at a glance:
   - Only use the closed Waffle tag set in `references/scripting.md` (lowercase).
   - Position (Stereo only), emotion, and delivery are **paired** `<tag>…</tag>`; human sounds are **single** `[sound]` brackets.
