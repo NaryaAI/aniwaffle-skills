@@ -1,17 +1,19 @@
 ---
 name: aniwaffle
-description: Work with Aniwaffle Text to Speech — write or tag expressive TTS scripts (emotion, delivery, human sounds, stereo positioning), generate speech with the aniwaffle CLI, or integrate the Aniwaffle TTS HTTP, WebSocket streaming, long-form jobs, or OpenAI-compatible APIs.
+description: Write or tag scripts for Waffle Mono, Mono Flash and Stereo, generate speech with the aniwaffle CLI, or integrate the Aniwaffle TTS HTTP, WebSocket streaming, long-form jobs, or OpenAI-compatible APIs.
 ---
 
 # Aniwaffle Text to Speech
 
 Choose the path that matches the user's task before running commands or installing packages.
 
-## 1. Write or tag expressive TTS scripts
+For **Waffle Anime 1.0** (`waffle:1.0-anime`) scripts, use `aniwaffle-direct` from `NaryaAI/aniwaffle-skills` and skip section 1. Anime takes free-form directions and sounds without closing tags. Writing a script works offline. Generate audio only when requested. For speech, select Anime explicitly and keep the original text if the model is unavailable.
+
+## 1. Write or tag scripts for Waffle Mono, Mono Flash and Stereo
 
 Use this path when the user wants to draft dialogue, narrations, voice dramas, or headphone/ASMR scripts for Aniwaffle, or add inline emotion, delivery, human-sound, or stereo position tags to existing text. **No CLI install or API key is required for scripting.**
 
-- Read [`references/scripting.md`](references/scripting.md) before writing or tagging any script.
+- Read [`references/scripting.md`](references/scripting.md) before writing or tagging scripts for these models.
 - Core rules at a glance:
   - Only use the closed Waffle tag set in `references/scripting.md` (lowercase).
   - Position (Stereo only), emotion, and delivery are **paired** `<tag>…</tag>`; human sounds are **single** `[sound]` brackets.
@@ -40,10 +42,13 @@ aniwaffle voices list
 aniwaffle tts generate -f voiceId='<VOICE_ID>' -f text='<SCRIPT>' -f outputFormat=pcm_48000 --output line.wav
 ```
 
+- For Waffle Anime 1.0, add `-f model='waffle:1.0-anime'` to the command above. Other models use different tags.
 - For Waffle Stereo, add `-f model='waffle:0.1-stereo-preview'` (PCM output required).
 - For non-interactive or remote agents, pass `--json`, `--no-open`, and `--input '{}'` where needed. Full CLI reference: `https://aniwaffle.com/docs/cli.md`.
 
 ## 3. Integrate the Aniwaffle TTS API
+
+For Waffle Anime 1.0, use the same key and host for `GET /v1/models` and speech. If the list includes `waffle:1.0-anime`, set `model` to that exact ID. Keep each `<direction>` or `[sound]` complete before a stream flush or stop. Check [usage and billing](https://aniwaffle.com/docs/api-reference#billing) before estimating audio costs.
 
 Choose the endpoint that matches the app:
 

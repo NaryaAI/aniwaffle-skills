@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aniwaffle Direct"
+  short_description: "Turn plain dialogue into a directed anime script"
+  default_prompt: "Use $aniwaffle-direct to direct these lines for Waffle Anime without changing a word."

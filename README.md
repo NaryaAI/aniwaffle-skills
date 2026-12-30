@@ -8,9 +8,19 @@ Official [Agent Skills](https://agentskills.io) for [Aniwaffle](https://aniwaffl
 
 Unified Aniwaffle Text to Speech skill covering:
 
-- **Expressive script writing & tagging** ([`references/scripting.md`](skills/aniwaffle/references/scripting.md)): complete Aniwaffle tag vocabulary (emotions, whispering/shouting delivery, human sounds/interjections, stereo positioning), nesting & validation rules, punctuation craft, Japanese & English examples, and pre-output checks.
+- **Expressive script writing & tagging** for Waffle Mono, Mono Flash and Stereo. The [scripting guide](skills/aniwaffle/references/scripting.md) covers tag vocabulary, nesting, validation and English and Japanese examples.
 - **CLI usage**: installing `@aniwaffle/cli`, signing in, listing voices, and generating audio files from scripts.
 - **API integration**: HTTP `POST /v1/tts`, WebSocket `/v1/tts/stream`, long-form jobs, Waffle Stereo PCM, and OpenAI-compatible speech.
+
+### [Aniwaffle Direct](skills/aniwaffle-direct) (`aniwaffle-direct`)
+
+Write English and Japanese scripts for Waffle Anime 1.0. Direct adds acting notes and sounds while keeping the spoken words intact. It works offline, with an optional checker for Node.js 18 or newer.
+
+```sh
+npx skills add NaryaAI/aniwaffle-skills --skill aniwaffle-direct -g
+```
+
+> Use $aniwaffle-direct for Waffle Anime 1.0. She tries to sound calm, then laughs with relief. “You made it. I knew you would.”
 
 ### [Aniwaffle Game Dubbing Studio](skills/aniwaffle-dubbing-studio) (`aniwaffle-dubbing-studio`)
 
