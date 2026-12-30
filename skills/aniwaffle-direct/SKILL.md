@@ -7,7 +7,7 @@ metadata:
 
 # Aniwaffle Direct
 
-Write a ready-to-paste script for Waffle Anime 1.0 (`waffle:1.0-anime`). This skill runs offline and produces text only.
+Write a ready-to-paste script for Waffle Anime 1.0 (`waffle:1.0-anime`). This skill runs offline and produces text only. It uses no Aniwaffle credits. To hear the result, select Waffle Anime 1.0 in the Playground before pasting. Generating speech uses your workspace allowance.
 
 ```text
 <Holding back anger, in a low, tight voice, stressing each word>Say that again. What did you just call me?
@@ -30,7 +30,7 @@ A sound takes time and can stand alone. Laughter in the words belongs in a direc
 Use one cue at the start of a continuous sound. Split it only when it stops and starts again, changes kind or speech intervenes. Keep replies and hesitations as words. Only cue sounds from the speaker’s mouth, nose or throat. Skip accidental clicks and ordinary breaths taken to speak, even in a rush. Mark a breath only when it is a distinct action or reaction. Many lines need no sound.
 <!-- direct:end -->
 
-Read the [English](references/english.md) or [Japanese](references/japanese.md) guide for the language of the script. Adapt its phrases to the scene or write your own. Keep cues suitable for a general audience.
+Read the [English](references/english.md) or [Japanese](references/japanese.md) guide for the language of the script. Adapt its phrases to the scene or write your own. For a new script, let a sound cue stand on its own. For example, use `[a short laugh]` without adding “ha ha” after it.
 
 ## Check and return
 
